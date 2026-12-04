@@ -1,0 +1,37 @@
+name: Bug report
+description: Something in the game or the tooling does not work as expected.
+labels: [bug]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start level 1-1
+        2. Jump on the second filing cabinet
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: level
+    attributes:
+      label: Level or screen
+      placeholder: 1-1, building map, settings...
+  - type: input
+    id: environment
+    attributes:
+      label: Browser, OS and input device
+      placeholder: Firefox 140 on Windows 11, keyboard
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots, recordings or console output

@@ -1,0 +1,217 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  min-height: 100%;
+  background: var(--ui-ink);
+  color: var(--ui-paper);
+  font-family: 'Grenze Gotisch Variable', Georgia, serif;
+  letter-spacing: 0.02em;
+}
+
+.app-shell {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: 12px;
+  min-height: 100vh;
+  padding: 16px;
+}
+
+.app-header {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+}
+
+.app-header h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  letter-spacing: 0.02em;
+  color: var(--ui-promotion);
+}
+
+.app-header p {
+  margin: 0;
+  color: var(--ui-muted);
+}
+
+.game-frame {
+  position: relative;
+  justify-self: center;
+  align-self: center;
+  width: min(100%, calc((100vh - 140px) * 16 / 9));
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--ui-ink);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
+}
+
+.game-host {
+  position: absolute;
+  inset: 0;
+}
+
+.game-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.app-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.language-selector {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.language-selector select {
+  padding: 6px 10px;
+  border: 2px solid var(--ui-calm);
+  border-radius: 8px;
+  background: var(--ui-ink);
+  color: var(--ui-paper);
+  font: inherit;
+}
+
+.language-selector select:focus-visible {
+  outline: 3px solid var(--ui-promotion);
+  outline-offset: 2px;
+}
+
+.app-controls {
+  margin: 0 auto 0 0;
+  color: var(--ui-muted);
+  font-size: 0.875rem;
+}
+
+.app-footer {
+  align-items: center;
+  gap: 16px;
+}
+
+.hud {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  gap: 2%;
+  padding: 1.4% 2.2%;
+  pointer-events: none;
+  font-size: clamp(0.75rem, 1.65vw, 1.35rem);
+  font-weight: 700;
+  color: #effff0;
+  text-shadow:
+    0 2px 0 #04100b,
+    0 0 10px rgb(0 0 0 / 70%);
+  background: linear-gradient(rgb(2 10 8 / 65%), transparent);
+}
+
+.hud-cell {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: center;
+  column-gap: 0.45em;
+}
+
+.hud-label {
+  grid-column: 2;
+  font-size: 0.68em;
+  letter-spacing: 0.12em;
+  text-transform: none;
+  color: #b4f070;
+}
+
+.hud-value {
+  grid-column: 2;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-icon {
+  grid-row: span 2;
+  width: 1.7em;
+  height: auto;
+  filter: drop-shadow(0 2px 0 #04100b);
+}
+
+.hud-level .hud-label,
+.hud-level .hud-value {
+  grid-column: 1;
+}
+
+.hud-warning .hud-value {
+  color: #ff9b6b;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.overlay-dim {
+  background: rgb(2 8 6 / 62%);
+  backdrop-filter: blur(3px);
+  pointer-events: auto;
+}
+
+.overlay h2,
+.overlay-headline {
+  margin: 0;
+  font-size: clamp(1.6rem, 5vw, 4rem);
+  color: #effff0;
+  text-shadow:
+    0 4px 0 #04100b,
+    0 0 24px rgb(180 240 112 / 55%);
+}
+
+.overlay-banner {
+  margin: 0;
+  padding: 0.4em 1.2em;
+  border-radius: 999px;
+  font-size: clamp(1rem, 2.4vw, 1.8rem);
+  font-weight: 700;
+  color: #ffe7a3;
+  background: rgb(4 16 11 / 75%);
+  box-shadow: 0 0 0 2px rgb(180 240 112 / 45%);
+}
+
+.overlay-button {
+  padding: 0.55em 1.6em;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: clamp(1rem, 2vw, 1.4rem);
+  font-weight: 700;
+  color: #04100b;
+  background: #b4f070;
+  cursor: pointer;
+}
+
+.overlay-button:focus-visible {
+  outline: 3px solid #ffe7a3;
+  outline-offset: 3px;
+}
+
+.overlay-hint {
+  margin: 0;
+  color: #c9d8c0;
+}

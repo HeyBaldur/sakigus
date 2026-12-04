@@ -1,0 +1,24 @@
+name: Level proposal
+description: Propose a new level or a change to an existing one.
+labels: [level-design]
+body:
+  - type: input
+    id: level-id
+    attributes:
+      label: Level id
+      placeholder: w2-l3 or community-001
+    validations:
+      required: true
+  - type: textarea
+    id: mechanic
+    attributes:
+      label: Mechanic it teaches or develops
+      description: Levels introduce at most one new mechanic. See docs/LEVEL_DESIGN.md.
+    validations:
+      required: true
+  - type: textarea
+    id: pacing
+    attributes:
+      label: Pacing and secrets
+    validations:
+      required: true

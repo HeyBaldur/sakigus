@@ -1,0 +1,11 @@
+dist
+coverage
+node_modules
+playwright-report
+test-results
+package-lock.json
+Assets
+public/assets/generated
+src/presentation/react/styles/tokens.css
+content/levels/*.json
+public/assets/vendor
