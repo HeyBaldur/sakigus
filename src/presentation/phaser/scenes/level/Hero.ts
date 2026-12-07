@@ -24,6 +24,7 @@ const GLOW_TINT: Readonly<Record<PowerLevel, number>> = {
 };
 const GLOW_ALPHA: Readonly<Record<PowerLevel, number>> = { base: 0.35, grown: 0.35, spark: 0.7 };
 const INVULNERABLE_SECONDS = 1.8;
+const CELEBRATION_HOP = 34;
 export const FEET_DROP = 16;
 export const BLOCK_FEET_DROP = -13;
 export const LOG_FEET_DROP = 8;
@@ -31,11 +32,15 @@ const DROP_EASE = 24;
 
 export type HeroBody = Phaser.Physics.Arcade.Body;
 
+const HARD_LANDING_SPEED = 700;
+
 export class Hero {
   readonly sprite: Phaser.Physics.Arcade.Sprite;
   private readonly glow: Phaser.GameObjects.Image;
   private readonly tuning: MovementTuning;
   private motor: MotorState = INITIAL_MOTOR_STATE;
+  private diving = false;
+  private landedHard = false;
   private invulnerableFor = 0;
   private power: PowerLevel = 'base';
   private readonly avatar: HeroAvatar;
@@ -78,7 +83,7 @@ export class Hero {
     this.syncRig();
   }
 
-  setSurfaceDrop(probe: (x: number, y: number) => number): void {
+  setFeetDropProbe(probe: (x: number, y: number) => number): void {
     this.surfaceDrop = probe;
   }
 
@@ -115,6 +120,10 @@ export class Hero {
     return this.motor.facing;
   }
 
+  get hardLanding(): boolean {
+    return this.landedHard;
+  }
+
   get falling(): boolean {
     return this.body.velocity.y > 0;
   }
@@ -123,6 +132,7 @@ export class Hero {
     const direction =
       actions.moveLeft.held === actions.moveRight.held ? 0 : actions.moveLeft.held ? -1 : 1;
     const body = this.body;
+    const impactSpeed = this.motor.velocityY;
     const result = stepMotor(
       this.tuning,
       this.motor,
@@ -131,6 +141,7 @@ export class Hero {
         run: actions.run.held,
         jumpPressed: actions.jump.pressed,
         jumpHeld: actions.jump.held,
+        fastFall: actions.down.held,
       },
       {
         grounded: body.blocked.down || body.touching.down,
@@ -139,6 +150,10 @@ export class Hero {
       deltaSeconds,
     );
     this.motor = result.state;
+    this.landedHard =
+      result.events.includes('landed') && this.diving && impactSpeed >= HARD_LANDING_SPEED;
+    if (result.events.includes('jumped') || this.motor.grounded) this.diving = false;
+    else if (actions.down.held) this.diving = true;
     body.setVelocity(this.motor.velocityX, this.motor.velocityY);
     this.updateVisuals(deltaSeconds, result.events);
     return result.events;
@@ -147,10 +162,6 @@ export class Hero {
   bounce(jumpHeld: boolean): void {
     this.motor = bounceFromStomp(this.tuning, this.motor, jumpHeld);
     this.body.setVelocityY(this.motor.velocityY);
-  }
-
-  stopHorizontal(): void {
-    this.motor = { ...this.motor, velocityX: 0 };
   }
 
   setPower(power: PowerLevel, animate: boolean): void {
@@ -182,7 +193,7 @@ export class Hero {
     return this.avatar.isCasting;
   }
 
-  castPose(onRelease: (x: number, y: number, facing: -1 | 1) => void): void {
+  playCastSwing(onRelease: (x: number, y: number, facing: -1 | 1) => void): void {
     this.avatar.cast(onRelease);
     this.squash(1.08, 0.95);
   }
@@ -197,38 +208,95 @@ export class Hero {
     this.scripted = true;
   }
 
-  playDefeat(onDone: () => void): void {
+  evaporate(onDone: () => void): void {
     this.freeze();
+    this.invulnerableFor = 0;
     this.sprite.setAlpha(1);
-    this.avatar.setTint(0xb0c4ff);
-    this.pose = 'fall';
+    this.avatar.setTint(0xd8fff4);
     const scene = this.sprite.scene;
-    scene.tweens.chain({
+    scene.tweens.killTweensOf(this.sprite);
+    this.sprite.setScale(SCALE[this.power]).setAngle(0);
+    scene.tweens.add({ targets: this.glow, alpha: 0, duration: 500 });
+    scene.tweens.add({
       targets: this.sprite,
-      tweens: [
-        { y: this.sprite.y - 140, duration: 420, ease: 'Quad.easeOut', delay: 350 },
-        { y: this.sprite.y + 900, angle: 140, duration: 900, ease: 'Quad.easeIn' },
-      ],
+      alpha: 0,
+      delay: 120,
+      duration: 900,
+      ease: 'Sine.easeInOut',
       onComplete: onDone,
     });
   }
 
-  walkInto(targetX: number, onDone: () => void): void {
+  fallAway(onDone: () => void): void {
     this.freeze();
-    this.pose = 'run';
+    this.pose = 'fall';
+    this.sprite.scene.tweens.add({
+      targets: this.sprite,
+      y: this.sprite.y + 320,
+      duration: 420,
+      ease: 'Quad.easeIn',
+      onComplete: onDone,
+    });
+  }
+
+  celebrateAt(targetX: number, floorY: number, onArrive: () => void): void {
+    const groundY = floorY + (this.sprite.y - this.body.bottom);
+    const airborne = this.sprite.y < groundY - 1;
+    this.freeze();
+    this.invulnerableFor = 0;
+    this.sprite.setAlpha(1).setAngle(0);
+    this.pose = airborne ? 'fall' : 'run';
+    this.airProgress = 0.6;
     this.speedRatio = 0.2;
     const scene = this.sprite.scene;
-    scene.tweens.chain({
+    const fallTime = airborne ? Math.sqrt((2 * (groundY - this.sprite.y)) / 2600) * 1000 : 0;
+    const walkTime = Math.abs(targetX - this.sprite.x) * 4;
+    const duration = Math.max(220, fallTime, walkTime);
+    scene.tweens.add({ targets: this.sprite, x: targetX, duration, ease: 'Linear' });
+    scene.tweens.add({
       targets: this.sprite,
+      y: groundY,
+      duration,
+      ease: airborne ? 'Quad.easeIn' : 'Linear',
+      onComplete: () => {
+        this.pose = 'idle';
+        this.speedRatio = 0;
+        if (airborne) this.squash(1.12, 0.9);
+        onArrive();
+        this.hopForJoy(groundY);
+      },
+    });
+  }
+
+  private hopForJoy(groundY: number): void {
+    this.sprite.scene.tweens.chain({
+      targets: this.sprite,
+      delay: 600,
+      loop: -1,
+      loopDelay: 320,
       tweens: [
         {
-          x: targetX,
-          duration: Math.max(200, Math.abs(targetX - this.sprite.x) * 4),
-          ease: 'Linear',
+          y: groundY - CELEBRATION_HOP,
+          duration: 230,
+          ease: 'Quad.easeOut',
+          onStart: () => {
+            this.pose = 'rise';
+            this.airProgress = 0.4;
+          },
         },
-        { scale: 0.05, alpha: 0, angle: 360, duration: 700, ease: 'Back.easeIn' },
+        {
+          y: groundY,
+          duration: 210,
+          ease: 'Quad.easeIn',
+          onStart: () => {
+            this.pose = 'fall';
+          },
+          onComplete: () => {
+            this.pose = 'idle';
+            this.squash(1.12, 0.9);
+          },
+        },
       ],
-      onComplete: onDone,
     });
   }
 
@@ -250,7 +318,8 @@ export class Hero {
         this.invulnerableFor === 0 ? 1 : Math.floor(this.invulnerableFor * 14) % 2 === 0 ? 0.25 : 1,
       );
     }
-    if (events.includes('landed')) this.squash(1.1, 0.9);
+    if (events.includes('landed'))
+      this.squash(this.landedHard ? 1.22 : 1.1, this.landedHard ? 0.8 : 0.9);
     if (events.includes('jumped')) this.squash(0.92, 1.08);
     if (this.scripted) return;
     const speed = Math.abs(this.motor.velocityX);

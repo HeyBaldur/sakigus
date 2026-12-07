@@ -11,12 +11,14 @@ import { ScriptedInputSource } from './infrastructure/input/ScriptedInputSource.
 import { KeyboardInputSource } from './infrastructure/input/KeyboardInputSource.ts';
 import { BundledLevelRepository } from './infrastructure/levels/BundledLevelRepository.ts';
 import { createGameBridge } from './presentation/bridge/GameBridge.ts';
-import { GAME_FONT_PROBE } from './presentation/gameFont.ts';
+import { CUTE_FONT_PROBE, GAME_FONT_PROBE } from './presentation/gameFont.ts';
 import { createGame } from './presentation/phaser/createGame.ts';
 import type { HeroProbe } from './presentation/phaser/GameHandle.ts';
 import { App, type GameServices } from './presentation/react/App.tsx';
 import { detectLocale } from './presentation/react/i18n/detectLocale.ts';
 import '@fontsource-variable/grenze-gotisch';
+import '@fontsource-variable/fredoka';
+import './presentation/react/styles/app.css';
 import './presentation/react/styles/tokens.css';
 import './presentation/react/styles/global.css';
 
@@ -40,12 +42,15 @@ const loadRecordedAudio = async (name: string): Promise<ArrayBuffer | undefined>
   return response.ok && type.startsWith('audio') ? response.arrayBuffer() : undefined;
 };
 
+const TRACK_FILES: Readonly<Record<MusicTrack, string>> = { title: 'forest', forest: 'forest' };
+
 const loadRecordedTrack = (track: MusicTrack): Promise<ArrayBuffer | undefined> =>
-  loadRecordedAudio(track);
+  loadRecordedAudio(TRACK_FILES[track]);
 
 const RECORDED_EFFECTS: readonly SoundCue[] = ['cast'];
 
-const probeEnabled = new URLSearchParams(window.location.search).has('probe');
+const searchParams = new URLSearchParams(window.location.search);
+const probeEnabled = searchParams.has('probe');
 
 const services: GameServices = {
   levels: new BundledLevelRepository(),
@@ -70,7 +75,9 @@ const services: GameServices = {
     : {}),
 };
 
-await document.fonts.load(GAME_FONT_PROBE).catch(() => []);
+await Promise.all(
+  [GAME_FONT_PROBE, CUTE_FONT_PROBE].map((probe) => document.fonts.load(probe)),
+).catch(() => []);
 
 createRoot(rootElement).render(
   <StrictMode>
@@ -79,6 +86,7 @@ createRoot(rootElement).render(
       gameFactory={createGame}
       initialLocale={initialLocale}
       services={services}
+      layout={searchParams.has('site') ? 'site' : 'game'}
     />
   </StrictMode>,
 );

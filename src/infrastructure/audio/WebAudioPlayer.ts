@@ -1,21 +1,18 @@
-import type { AudioPlayer, MusicTrack, SoundCue } from '../../application/ports/AudioPlayer.ts';
 import {
-  MUSIC_SCORES,
-  SOUND_DESIGN,
-  midiToFrequency,
-  type MusicScore,
-  type ToneStep,
-} from './soundDesign.ts';
+  SOUND_CUES,
+  type AudioPlayer,
+  type MusicTrack,
+  type SoundCue,
+} from '../../application/ports/AudioPlayer.ts';
+import { SOUND_DESIGN, SOUND_VARIATION, type ToneStep } from './soundDesign.ts';
 
 interface Voice {
   readonly source: AudioScheduledSourceNode;
   readonly output: AudioNode;
 }
 
-const LOOKAHEAD_SECONDS = 0.15;
-const SCHEDULER_INTERVAL_MS = 40;
-const MASTER_GAIN = 0.6;
-const RECORDED_MUSIC_GAIN = 0.55;
+const MASTER_GAIN = 1;
+const RECORDED_MUSIC_GAIN = 0.9;
 
 export type TrackLoader = (track: MusicTrack) => Promise<ArrayBuffer | undefined>;
 
@@ -24,7 +21,50 @@ export interface RecordedEffects {
   readonly load: (cue: SoundCue) => Promise<ArrayBuffer | undefined>;
 }
 
-const RECORDED_EFFECT_GAIN = 0.9;
+const RECORDED_EFFECT_GAIN = 0.75;
+const EFFECTS_GAIN = 1.8;
+
+const SILENCE_THRESHOLD = 0.001;
+
+const isAudible = (buffer: AudioBuffer, index: number): boolean => {
+  for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+    if (Math.abs(buffer.getChannelData(channel)[index] ?? 0) > SILENCE_THRESHOLD) return true;
+  }
+  return false;
+};
+
+export const audibleBounds = (buffer: AudioBuffer): { start: number; end: number } => {
+  let first = 0;
+  while (first < buffer.length - 1 && !isAudible(buffer, first)) first += 1;
+  let last = buffer.length - 1;
+  while (last > first && !isAudible(buffer, last)) last -= 1;
+  return { start: first / buffer.sampleRate, end: (last + 1) / buffer.sampleRate };
+};
+
+const REFERENCE_CUE: SoundCue = 'gem';
+const LOUDNESS_WINDOW_SECONDS = 0.05;
+const CALIBRATION_SECONDS = 2;
+const MIN_CUE_GAIN = 0.2;
+const MAX_CUE_GAIN = 8;
+
+export const peakLoudness = (buffer: AudioBuffer): number => {
+  const size = Math.max(1, Math.round(buffer.sampleRate * LOUDNESS_WINDOW_SECONDS));
+  let loudest = 0;
+  for (let start = 0; start < buffer.length; start += size) {
+    let sum = 0;
+    let count = 0;
+    for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+      const data = buffer.getChannelData(channel);
+      for (let index = start; index < Math.min(start + size, buffer.length); index += 1) {
+        const value = data[index] ?? 0;
+        sum += value * value;
+        count += 1;
+      }
+    }
+    loudest = Math.max(loudest, Math.sqrt(sum / Math.max(1, count)));
+  }
+  return loudest;
+};
 
 const noRecordedTracks: TrackLoader = () => Promise.resolve(undefined);
 
@@ -34,12 +74,10 @@ export class WebAudioPlayer implements AudioPlayer {
   private context: AudioContext | undefined;
   private master: GainNode | undefined;
   private musicBus: GainNode | undefined;
+  private effectsBus: GainNode | undefined;
   private noise: AudioBuffer | undefined;
   private muted = false;
   private currentTrack: MusicTrack | undefined;
-  private schedulerHandle: ReturnType<typeof setInterval> | undefined;
-  private nextStepTime = 0;
-  private stepIndex = 0;
   private musicSource: AudioBufferSourceNode | undefined;
   private musicGain: GainNode | undefined;
   private readonly recorded = new Map<MusicTrack, AudioBuffer | null>();
@@ -48,6 +86,8 @@ export class WebAudioPlayer implements AudioPlayer {
   private readonly loadTrack: TrackLoader;
   private readonly effects: RecordedEffects;
   private readonly effectBuffers = new Map<SoundCue, AudioBuffer>();
+  private readonly cueGains = new Map<SoundCue, number>();
+  private referenceLoudness: number | undefined;
 
   constructor(
     createContext: () => AudioContext = () => new AudioContext(),
@@ -65,12 +105,23 @@ export class WebAudioPlayer implements AudioPlayer {
       this.context = context;
       this.master = context.createGain();
       this.master.gain.value = this.muted ? 0 : MASTER_GAIN;
-      this.master.connect(context.destination);
+      const limiter = context.createDynamicsCompressor();
+      limiter.threshold.value = -6;
+      limiter.knee.value = 6;
+      limiter.ratio.value = 12;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.2;
+      this.master.connect(limiter);
+      limiter.connect(context.destination);
       this.musicBus = context.createGain();
-      this.musicBus.gain.value = 0.8;
+      this.musicBus.gain.value = 1;
       this.musicBus.connect(this.master);
+      this.effectsBus = context.createGain();
+      this.effectsBus.gain.value = EFFECTS_GAIN;
+      this.effectsBus.connect(this.master);
       this.noise = this.buildNoise(context);
       this.loadEffects(context);
+      void this.matchCueLoudness(context.sampleRate);
       if (this.currentTrack !== undefined) this.startMusic();
     }
     if (this.context.state === 'suspended') void this.context.resume();
@@ -78,15 +129,29 @@ export class WebAudioPlayer implements AudioPlayer {
 
   play(cue: SoundCue): void {
     const context = this.context;
-    const master = this.master;
-    if (context === undefined || master === undefined) return;
+    if (context === undefined || this.effectsBus === undefined) return;
+    const master = context.createGain();
+    master.gain.value = this.cueGains.get(cue) ?? 1;
+    master.connect(this.effectsBus);
+    setTimeout(() => {
+      master.disconnect();
+    }, CALIBRATION_SECONDS * 4000);
     const recorded = this.effectBuffers.get(cue);
     if (recorded !== undefined) {
       this.playRecordedEffect(context, master, recorded);
       return;
     }
     const now = context.currentTime;
-    for (const step of SOUND_DESIGN[cue]) this.playTone(context, master, step, now);
+    const spread = SOUND_VARIATION[cue] ?? 0;
+    const pitch = 1 + (Math.random() * 2 - 1) * spread;
+    for (const step of SOUND_DESIGN[cue]) {
+      this.playTone(
+        context,
+        master,
+        { ...step, from: step.from * pitch, to: step.to * pitch },
+        now,
+      );
+    }
   }
 
   private loadEffects(context: AudioContext): void {
@@ -96,15 +161,54 @@ export class WebAudioPlayer implements AudioPlayer {
         .then((bytes) => (bytes === undefined ? undefined : context.decodeAudioData(bytes)))
         .then(
           (buffer) => {
-            if (buffer !== undefined) this.effectBuffers.set(cue, buffer);
+            if (buffer === undefined) return;
+            this.effectBuffers.set(cue, buffer);
+            if (typeof OfflineAudioContext === 'undefined') return;
+            void this.measureWeightedLoudness(context.sampleRate, cue).then((loudness) => {
+              this.balanceCue(cue, loudness);
+            });
           },
           () => undefined,
         );
     }
   }
 
+  private async matchCueLoudness(sampleRate: number): Promise<void> {
+    if (typeof OfflineAudioContext === 'undefined') return;
+    this.referenceLoudness = await this.measureWeightedLoudness(sampleRate, REFERENCE_CUE);
+    for (const cue of SOUND_CUES) {
+      this.balanceCue(cue, await this.measureWeightedLoudness(sampleRate, cue));
+    }
+  }
+
+  private async measureWeightedLoudness(sampleRate: number, cue: SoundCue): Promise<number> {
+    const offline = new OfflineAudioContext(1, sampleRate * CALIBRATION_SECONDS, sampleRate);
+    const lowCut = offline.createBiquadFilter();
+    lowCut.type = 'highpass';
+    lowCut.frequency.value = 250;
+    const presence = offline.createBiquadFilter();
+    presence.type = 'highshelf';
+    presence.frequency.value = 1500;
+    presence.gain.value = 4;
+    lowCut.connect(presence);
+    presence.connect(offline.destination);
+    const recorded = this.effectBuffers.get(cue);
+    if (recorded === undefined) {
+      for (const step of SOUND_DESIGN[cue]) this.playTone(offline, lowCut, step, 0);
+    } else {
+      this.playRecordedEffect(offline, lowCut, recorded);
+    }
+    return peakLoudness(await offline.startRendering());
+  }
+
+  private balanceCue(cue: SoundCue, loudness: number): void {
+    const reference = this.referenceLoudness;
+    if (reference === undefined || loudness <= 0) return;
+    this.cueGains.set(cue, Math.min(MAX_CUE_GAIN, Math.max(MIN_CUE_GAIN, reference / loudness)));
+  }
+
   private playRecordedEffect(
-    context: AudioContext,
+    context: BaseAudioContext,
     destination: AudioNode,
     buffer: AudioBuffer,
   ): void {
@@ -128,8 +232,6 @@ export class WebAudioPlayer implements AudioPlayer {
   }
 
   stopMusic(): void {
-    if (this.schedulerHandle !== undefined) clearInterval(this.schedulerHandle);
-    this.schedulerHandle = undefined;
     this.currentTrack = undefined;
     const source = this.musicSource;
     const gain = this.musicGain;
@@ -167,11 +269,7 @@ export class WebAudioPlayer implements AudioPlayer {
       this.requestTrack(track);
       return;
     }
-    if (buffer === null) {
-      this.startScheduler();
-      return;
-    }
-    this.startRecorded(buffer);
+    if (buffer !== null) this.startRecorded(buffer);
   }
 
   private requestTrack(track: MusicTrack): void {
@@ -181,13 +279,7 @@ export class WebAudioPlayer implements AudioPlayer {
     const remember = (buffer: AudioBuffer | null): void => {
       this.loading.delete(track);
       this.recorded.set(track, buffer);
-      if (
-        this.currentTrack === track &&
-        this.musicSource === undefined &&
-        this.schedulerHandle === undefined
-      ) {
-        this.startMusic();
-      }
+      if (this.currentTrack === track && this.musicSource === undefined) this.startMusic();
     };
     this.loadTrack(track)
       .then((bytes) => (bytes === undefined ? null : context.decodeAudioData(bytes)))
@@ -199,7 +291,7 @@ export class WebAudioPlayer implements AudioPlayer {
   private startRecorded(buffer: AudioBuffer): void {
     const context = this.context;
     const bus = this.musicBus;
-    if (context === undefined || bus === undefined) return;
+    if (context === undefined || bus === undefined || this.musicSource !== undefined) return;
     const gain = context.createGain();
     gain.gain.setValueAtTime(0.0001, context.currentTime);
     gain.gain.setTargetAtTime(RECORDED_MUSIC_GAIN, context.currentTime, 0.3);
@@ -207,56 +299,17 @@ export class WebAudioPlayer implements AudioPlayer {
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.loop = true;
+    const bounds = audibleBounds(buffer);
+    source.loopStart = bounds.start;
+    source.loopEnd = bounds.end;
     source.connect(gain);
-    source.start();
+    source.start(0, bounds.start);
     this.musicSource = source;
     this.musicGain = gain;
   }
 
-  private startScheduler(): void {
-    const context = this.context;
-    if (context === undefined || this.currentTrack === undefined) return;
-    if (this.schedulerHandle !== undefined) clearInterval(this.schedulerHandle);
-    const score = MUSIC_SCORES[this.currentTrack];
-    this.stepIndex = 0;
-    this.nextStepTime = context.currentTime + 0.05;
-    this.schedulerHandle = setInterval(() => {
-      this.scheduleAhead(score);
-    }, SCHEDULER_INTERVAL_MS);
-  }
-
-  private scheduleAhead(score: MusicScore): void {
-    const context = this.context;
-    const bus = this.musicBus;
-    if (context === undefined || bus === undefined) return;
-    const stepSeconds = 60 / score.tempo / 4;
-    while (this.nextStepTime < context.currentTime + LOOKAHEAD_SECONDS) {
-      for (const voice of score.voices) {
-        for (const [step, midi, length] of voice.notes) {
-          if (step !== this.stepIndex) continue;
-          const frequency = midiToFrequency(midi);
-          this.playTone(
-            context,
-            bus,
-            {
-              wave: voice.wave,
-              from: frequency,
-              to: frequency,
-              start: 0,
-              duration: length * stepSeconds * 0.92,
-              gain: voice.gain,
-            },
-            this.nextStepTime,
-          );
-        }
-      }
-      this.nextStepTime += stepSeconds;
-      this.stepIndex = (this.stepIndex + 1) % score.steps;
-    }
-  }
-
   private playTone(
-    context: AudioContext,
+    context: BaseAudioContext,
     destination: AudioNode,
     step: ToneStep,
     origin: number,
@@ -283,7 +336,7 @@ export class WebAudioPlayer implements AudioPlayer {
     };
   }
 
-  private toneVoice(context: AudioContext, step: ToneStep, start: number, end: number): Voice {
+  private toneVoice(context: BaseAudioContext, step: ToneStep, start: number, end: number): Voice {
     const oscillator = context.createOscillator();
     oscillator.type = step.wave === 'noise' ? 'square' : step.wave;
     oscillator.frequency.setValueAtTime(step.from, start);
@@ -291,7 +344,7 @@ export class WebAudioPlayer implements AudioPlayer {
     return { source: oscillator, output: oscillator };
   }
 
-  private noiseVoice(context: AudioContext, step: ToneStep, start: number, end: number): Voice {
+  private noiseVoice(context: BaseAudioContext, step: ToneStep, start: number, end: number): Voice {
     const source = context.createBufferSource();
     source.buffer = this.noise ?? null;
     const filter = context.createBiquadFilter();

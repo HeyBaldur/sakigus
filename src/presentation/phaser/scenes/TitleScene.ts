@@ -6,19 +6,27 @@ import { createRunState } from '../../../domain/run/RunState.ts';
 import type { LocaleCode } from '../../../domain/settings/LocaleCode.ts';
 import type { Unsubscribe } from '../../bridge/TypedEventBus.ts';
 import type { SceneServices } from '../GameHandle.ts';
-import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from '../displayConfig.ts';
-import { ForestBackdrop, addFireflies } from './forest/ForestBackdrop.ts';
+import { LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_VIEW_WIDTH } from '../displayConfig.ts';
+import {
+  ForestBackdrop,
+  addFireflies,
+  addViewVignette,
+  onViewResize,
+} from './forest/ForestBackdrop.ts';
 import { TERRAIN_KEY, forestKey } from './forest/forestArt.ts';
 import { GAME_FONT_FAMILY } from '../../gameFont.ts';
 import { HeroAvatar } from './level/HeroAvatar.ts';
 import { LEVEL_SCENE_KEY, type LevelSceneData } from './level/LevelScene.ts';
+import { SpeechBubble } from './title/SpeechBubble.ts';
 
 export const TITLE_SCENE_KEY = 'title';
 
 const STARTING_LIVES = 3;
 const DRIFT_SPEED = 26;
 const GROUND_TOP = LOGICAL_HEIGHT - 128;
+const GROUND_LEFT = (LOGICAL_WIDTH - MAX_VIEW_WIDTH) / 2;
 const TITLE_FONT = GAME_FONT_FAMILY;
+const SPEECH_TIP = { x: 706, y: GROUND_TOP - 104 } as const;
 
 const anyPressed = (actions: ActionSnapshot): boolean =>
   Object.values(actions).some((action) => action.pressed);
@@ -29,6 +37,7 @@ export class TitleScene extends Phaser.Scene {
   private inputSource!: InputSource;
   private subtitle?: Phaser.GameObjects.Text;
   private prompt?: Phaser.GameObjects.Text;
+  private speech?: SpeechBubble;
   private unsubscribeLocale?: Unsubscribe;
   private drift = 0;
   private starting = false;
@@ -42,9 +51,16 @@ export class TitleScene extends Phaser.Scene {
     this.starting = false;
     this.backdrop = new ForestBackdrop(this);
     this.addGround();
-    addFireflies(this, LOGICAL_WIDTH, LOGICAL_HEIGHT, 0xd8ff9a);
-    this.add.image(0, 0, forestKey('vignette')).setOrigin(0);
+    addFireflies(this, MAX_VIEW_WIDTH, LOGICAL_HEIGHT, 0xd8ff9a).setX(GROUND_LEFT);
+    addViewVignette(this, forestKey('vignette'));
+    onViewResize(this, () => {
+      this.cameras.main.setScroll(
+        LOGICAL_WIDTH / 2 - this.scale.width / 2,
+        LOGICAL_HEIGHT / 2 - this.scale.height / 2,
+      );
+    });
     this.addTitle();
+    this.speech = new SpeechBubble(this, SPEECH_TIP.x, SPEECH_TIP.y, LOGICAL_WIDTH / 2);
     this.inputSource = this.dependencies.input;
     this.inputSource.poll();
     this.input.on(Phaser.Input.Events.POINTER_DOWN, () => {
@@ -93,14 +109,14 @@ export class TitleScene extends Phaser.Scene {
   }
 
   private addGround(): void {
-    const columns = Math.ceil(LOGICAL_WIDTH / 64);
+    const columns = Math.ceil(MAX_VIEW_WIDTH / 64);
     const top = Array.from({ length: columns }, (_, column) =>
       column === 0 ? 0 : column === columns - 1 ? 2 : 1,
     );
     const bottom = top.map((tile) => tile + 4);
     const map = this.make.tilemap({ data: [top, bottom], tileWidth: 64, tileHeight: 64 });
     const tileset = map.addTilesetImage(TERRAIN_KEY, TERRAIN_KEY, 64, 64, 0, 0);
-    if (tileset !== null) map.createLayer(0, tileset, 0, GROUND_TOP);
+    if (tileset !== null) map.createLayer(0, tileset, GROUND_LEFT, GROUND_TOP);
     const bushes: readonly [string, number, number, boolean][] = [
       ['bushTall', 150, 1.15, false],
       ['bushWide', 1130, 1.1, true],
@@ -198,5 +214,6 @@ export class TitleScene extends Phaser.Scene {
     const translator = this.dependencies.createTranslator(locale);
     this.subtitle?.setText(translator.translate('title.subtitle'));
     this.prompt?.setText(translator.translate('title.prompt'));
+    this.speech?.say(translator.translate('title.speech'));
   }
 }

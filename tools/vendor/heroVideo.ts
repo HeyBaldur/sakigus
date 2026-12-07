@@ -12,6 +12,7 @@ export interface VideoClip {
   readonly step: number;
   readonly frameRate: number;
   readonly loop: boolean;
+  readonly blend?: number;
 }
 
 export interface HeroVideoSpec {
@@ -109,6 +110,49 @@ const keyedFrame = async (
     .toBuffer();
 };
 
+const blendFrames = async (base: Buffer, lead: Buffer, weight: number): Promise<Buffer> => {
+  const first = await sharp(base).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const second = await sharp(lead).ensureAlpha().raw().toBuffer();
+  const mixed = Buffer.alloc(first.data.length);
+  for (let pixel = 0; pixel < first.data.length; pixel += 4) {
+    const alphaA = ((first.data[pixel + 3] ?? 0) / 255) * (1 - weight);
+    const alphaB = ((second[pixel + 3] ?? 0) / 255) * weight;
+    const alpha = alphaA + alphaB;
+    for (let channel = 0; channel < 3; channel += 1) {
+      const value =
+        alpha === 0
+          ? 0
+          : ((first.data[pixel + channel] ?? 0) * alphaA +
+              (second[pixel + channel] ?? 0) * alphaB) /
+            alpha;
+      mixed[pixel + channel] = Math.round(value);
+    }
+    mixed[pixel + 3] = Math.round(alpha * 255);
+  }
+  return sharp(mixed, {
+    raw: { width: first.info.width, height: first.info.height, channels: 4 },
+  })
+    .png()
+    .toBuffer();
+};
+
+const closeLoop = async (
+  frames: Buffer[],
+  clip: VideoClip,
+  directory: string,
+  spec: HeroVideoSpec,
+): Promise<void> => {
+  const span = Math.min(clip.blend ?? 0, clip.first, frames.length - 1);
+  for (let offset = 0; offset < span; offset += 1) {
+    const target = frames.length - span + offset;
+    const lead = await keyedFrame(directory, clip.first - span + offset, spec);
+    const current = frames[target];
+    if (current !== undefined) {
+      frames[target] = await blendFrames(current, lead, (offset + 1) / (span + 1));
+    }
+  }
+};
+
 export const sliceHeroVideo = async (
   video: string,
   spec: HeroVideoSpec,
@@ -128,6 +172,7 @@ export const sliceHeroVideo = async (
       for (let index = clip.first; index <= clip.last; index += clip.step) {
         frames.push(await keyedFrame(directory, index, spec));
       }
+      if (clip.loop) await closeLoop(frames, clip, directory, spec);
       const sheet = await packSheet(frames, frameWidth, frameHeight);
       sheets[name] = sheet.image;
       animations[name] = { ...sheet.layout, frameRate: clip.frameRate, loop: clip.loop };

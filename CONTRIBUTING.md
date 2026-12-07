@@ -1,4 +1,4 @@
-# Contributing to Climb the Ladder
+# Contributing to Never surpass Elsor
 
 Thanks for helping build the tower. This guide covers the ground rules, the workflow and how to create a level.
 

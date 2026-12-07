@@ -14,3 +14,7 @@ Render at a fixed logical size of 1280 × 720 (16:9) using `Phaser.Scale.FIT` wi
 ## Consequences
 
 Layout and level design use a single coordinate system on every screen. Very tall or very wide windows show letterbox bars. Texture memory is higher than with pixel art, which the performance budget accounts for.
+
+## Update: fill the window
+
+The owner asked for the game to fill the whole window with no bars. The scale mode is now `Phaser.Scale.EXPAND` with the same 1280 × 720 base: the view stays 720 px tall, wider windows show more of the level to the sides, and windows narrower than 16:9 zoom the camera so the height is still filled. Nothing is stretched, and level design still uses the 720 px tall coordinate system.

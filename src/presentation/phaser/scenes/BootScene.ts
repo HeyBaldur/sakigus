@@ -3,7 +3,6 @@ import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from '../displayConfig.ts';
 import {
   BACKDROP_LAYERS,
   CREATURE_SPRITES,
-  ENEMY_SPRITES,
   FOREST_PATH,
   FOREST_SPRITES,
   HERO_FRAME,
@@ -56,8 +55,6 @@ export class BootScene extends Phaser.Scene {
         .generateTexture(HERO_FRAME_KEY, HERO_FRAME.width, HERO_FRAME.height)
         .destroy();
     }
-    for (const enemy of ENEMY_SPRITES)
-      this.createAnimation(enemySheetKey(enemy), manifest[enemy].move, 30, true);
     for (const creature of CREATURE_SPRITES) {
       for (const [clip, sheet] of Object.entries(manifest[creature]?.animations ?? {}))
         this.createAnimation(enemySheetKey(creature, clip), sheet, sheet.frameRate, sheet.loop);
@@ -72,9 +69,6 @@ export class BootScene extends Phaser.Scene {
         `hero/${animation}.png`,
         manifest.hero.animations[animation],
       );
-    }
-    for (const enemy of ENEMY_SPRITES) {
-      this.loadSheet(enemySheetKey(enemy), `characters/${enemy}-move.png`, manifest[enemy].move);
     }
     for (const creature of CREATURE_SPRITES) {
       for (const [clip, sheet] of Object.entries(manifest[creature]?.animations ?? {}))

@@ -1,0 +1,164 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-display: 'Grenze Gotisch Variable', Georgia, serif;
+  --font-cute: 'Fredoka Variable', 'Trebuchet MS', sans-serif;
+  --color-night-950: #030807;
+  --color-night-900: #07120f;
+  --color-night-800: #0c1d18;
+  --color-night-700: #132a23;
+  --color-moss-300: #c8ff8f;
+  --color-moss-400: #b4f070;
+  --color-moss-600: #5f9a3a;
+  --color-haze-300: #8fe0cf;
+  --color-haze-500: #4fb3a9;
+  --color-haze-700: #1e4f5c;
+  --color-moonlight: #fff0b8;
+  --color-ember: #f2a65a;
+  --color-relic: #d6b56a;
+  --color-mist: #9fb8ae;
+}
+
+@utility chamfer {
+  --cut: 14px;
+  clip-path: polygon(
+    var(--cut) 0,
+    calc(100% - var(--cut)) 0,
+    100% var(--cut),
+    100% calc(100% - var(--cut)),
+    calc(100% - var(--cut)) 100%,
+    var(--cut) 100%,
+    0 calc(100% - var(--cut)),
+    0 var(--cut)
+  );
+}
+
+@utility rune-tag {
+  --tip: 12px;
+  clip-path: polygon(
+    var(--tip) 0,
+    calc(100% - var(--tip)) 0,
+    100% 50%,
+    calc(100% - var(--tip)) 100%,
+    var(--tip) 100%,
+    0 50%
+  );
+}
+
+@utility rune-border {
+  background: linear-gradient(
+    135deg,
+    rgb(214 181 106 / 85%),
+    rgb(180 240 112 / 45%) 30%,
+    rgb(79 179 169 / 35%) 55%,
+    rgb(180 240 112 / 45%) 80%,
+    rgb(214 181 106 / 85%)
+  );
+}
+
+@utility rune-fill {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgb(79 179 169 / 14%), transparent 70%),
+    linear-gradient(180deg, #0f231d, #06100d);
+}
+
+@utility rune-backdrop {
+  background-color: #030807;
+  background-image:
+    radial-gradient(ellipse at 18% -10%, rgb(79 179 169 / 22%), transparent 55%),
+    radial-gradient(ellipse at 90% 110%, rgb(180 240 112 / 12%), transparent 50%),
+    repeating-linear-gradient(45deg, rgb(180 240 112 / 3%) 0 1px, transparent 1px 28px),
+    repeating-linear-gradient(-45deg, rgb(180 240 112 / 3%) 0 1px, transparent 1px 28px);
+}
+
+@theme {
+  --animate-reveal: rune-reveal 700ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-shimmer: gem-shimmer 3.6s ease-in-out infinite;
+  --animate-sweep: light-sweep 5s ease-in-out infinite;
+
+  @keyframes rune-reveal {
+    from {
+      opacity: 0;
+      transform: translateY(14px);
+    }
+
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  @keyframes gem-shimmer {
+    0%,
+    100% {
+      opacity: 0.6;
+    }
+
+    50% {
+      opacity: 1;
+    }
+  }
+
+  @keyframes light-sweep {
+    0%,
+    60% {
+      transform: translateX(-120%) skewX(-20deg);
+    }
+
+    100% {
+      transform: translateX(220%) skewX(-20deg);
+    }
+  }
+}
+
+@theme {
+  --animate-heartbeat: heartbeat 1.3s ease-in-out infinite;
+  --animate-bump: value-bump 520ms cubic-bezier(0.2, 1.8, 0.4, 1) both;
+  --animate-bob: gem-bob 2.6s ease-in-out infinite;
+
+  @keyframes heartbeat {
+    0%,
+    55%,
+    100% {
+      transform: scale(1);
+    }
+
+    15% {
+      transform: scale(1.18);
+    }
+
+    30% {
+      transform: scale(0.96);
+    }
+
+    42% {
+      transform: scale(1.1);
+    }
+  }
+
+  @keyframes value-bump {
+    from {
+      transform: scale(1.45);
+    }
+
+    to {
+      transform: scale(1);
+    }
+  }
+
+  @keyframes gem-bob {
+    0%,
+    100% {
+      transform: translateY(0) rotate(-45deg);
+    }
+
+    50% {
+      transform: translateY(-8%) rotate(-45deg);
+    }
+  }
+}
+
+@utility rune-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(214 181 106 / 45%) transparent;
+}

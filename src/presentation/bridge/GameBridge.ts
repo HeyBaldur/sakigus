@@ -21,6 +21,7 @@ export interface GameToUiEvents extends Record<string, unknown> {
   hudUpdated: HudSnapshot;
   pauseRequested: Readonly<Record<string, never>>;
   levelCompleted: { readonly position: LevelPosition; readonly score: number };
+  continueReady: Readonly<Record<string, never>>;
   lifeLost: { readonly livesLeft: number };
   gameOver: { readonly finalScore: number };
 }

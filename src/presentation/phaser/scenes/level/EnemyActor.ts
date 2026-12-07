@@ -25,26 +25,6 @@ export interface EnemyArchetype {
 }
 
 export const ENEMY_ARCHETYPES: Readonly<Record<string, EnemyArchetype>> = {
-  mossSlime: {
-    sprite: 'mossSlime',
-    behavior: 'patrol',
-    scale: 0.85,
-    bodyWidth: 64,
-    bodyHeight: 44,
-    frameWidth: 84,
-    frameHeight: 56,
-    stompPointsMultiplier: 1,
-  },
-  emberSlime: {
-    sprite: 'emberSlime',
-    behavior: 'charge',
-    scale: 0.78,
-    bodyWidth: 72,
-    bodyHeight: 52,
-    frameWidth: 117,
-    frameHeight: 74,
-    stompPointsMultiplier: 2,
-  },
   mossgrub: {
     sprite: 'mossgrub',
     behavior: 'patrol',
@@ -105,10 +85,7 @@ export class EnemyActor {
     this.archetype = archetype;
     this.behavior = behavior;
     const manifest = scene.cache.json.get(VENDOR_MANIFEST_KEY) as VendorManifest;
-    this.sheets =
-      archetype.video === true
-        ? (manifest[archetype.sprite as keyof VendorManifest] as CreatureSheets | undefined)
-        : undefined;
+    this.sheets = archetype.video === true ? manifest[archetype.sprite] : undefined;
     const anchorX = this.sheets?.anchorX ?? 0.5;
     const anchorY = this.sheets?.anchorY ?? 1;
     this.sprite = scene.physics.add

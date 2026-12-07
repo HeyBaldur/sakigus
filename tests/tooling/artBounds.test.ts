@@ -35,7 +35,7 @@ const OPEN_EDGES: Readonly<Record<string, readonly Edge[]>> = {
   tuftBloom: ['bottom'],
   totem: ['bottom'],
   totemLit: ['bottom'],
-  portal: ['bottom'],
+  gate: ['bottom'],
 };
 
 const ALPHA_LIMIT = 24;

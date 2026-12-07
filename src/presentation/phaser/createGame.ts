@@ -13,7 +13,7 @@ export const createGame: GameFactory = (parent, dependencies) => {
     parent,
     backgroundColor: uiColor('ink'),
     scale: {
-      mode: Phaser.Scale.FIT,
+      mode: Phaser.Scale.EXPAND,
       autoCenter: Phaser.Scale.CENTER_BOTH,
       width: LOGICAL_WIDTH,
       height: LOGICAL_HEIGHT,
@@ -21,7 +21,7 @@ export const createGame: GameFactory = (parent, dependencies) => {
     fps: { target: 60, min: 30 },
     physics: {
       default: 'arcade',
-      arcade: { gravity: { x: 0, y: 0 }, tileBias: 40, overlapBias: 12, fixedStep: false },
+      arcade: { gravity: { x: 0, y: 0 }, tileBias: 56, overlapBias: 12, fixedStep: false },
     },
     audio: { noAudio: true },
     input: { keyboard: false, gamepad: false },

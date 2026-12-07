@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { createFakeServices } from '../../../tests/support/fakeServices.ts';
 import { GAME_TITLE } from '../../domain/gameInfo.ts';
@@ -12,7 +12,7 @@ const createFakeFactory = () => {
   return { factory, destroy };
 };
 
-const renderApp = (bridge: GameBridge = createGameBridge()) => {
+const renderApp = (bridge: GameBridge = createGameBridge(), layout: 'game' | 'site' = 'game') => {
   const { factory, destroy } = createFakeFactory();
   const view = render(
     <App
@@ -20,6 +20,7 @@ const renderApp = (bridge: GameBridge = createGameBridge()) => {
       gameFactory={factory}
       initialLocale="en"
       services={createFakeServices()}
+      layout={layout}
     />,
   );
   return { ...view, factory, destroy, bridge };
@@ -36,6 +37,13 @@ const HUD: HudSnapshot = {
 };
 
 describe('App', () => {
+  it('shows only the game by default, without the surrounding page', () => {
+    renderApp();
+    expect(screen.getByTestId('game-host')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Language' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Chronicle')).not.toBeInTheDocument();
+  });
+
   it('shows the title and a loading message until the scene is ready', () => {
     const { bridge } = renderApp();
     expect(screen.getByRole('heading', { name: GAME_TITLE })).toBeInTheDocument();
@@ -57,10 +65,9 @@ describe('App', () => {
     const bridge = createGameBridge();
     const onLocaleChanged = vi.fn();
     bridge.toGame.on('localeChanged', onLocaleChanged);
-    renderApp(bridge);
-    fireEvent.change(screen.getByRole('combobox', { name: 'Language' }), {
-      target: { value: 'es' },
-    });
+    renderApp(bridge, 'site');
+    fireEvent.click(screen.getByRole('combobox', { name: 'Language' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Español' }));
     expect(
       screen.getByText('Un plataformas clásico de desplazamiento lateral por un bosque encantado.'),
     ).toBeInTheDocument();
@@ -76,9 +83,9 @@ describe('App', () => {
     act(() => {
       bridge.toUi.emit('screenChanged', { screen: 'level' });
     });
-    expect(screen.getByText('Mossgate Hollow')).toBeInTheDocument();
+    expect(within(screen.getByTestId('hud')).getByText('Mossgate Hollow')).toBeInTheDocument();
     expect(screen.getByTestId('hud-gems')).toHaveTextContent('7');
-    expect(screen.getByTestId('hud-score')).toHaveTextContent('0001200');
+    expect(screen.getByTestId('hud-score')).toHaveTextContent('1200');
     expect(screen.getByTestId('hud-time')).toHaveTextContent('245');
   });
 
@@ -104,6 +111,7 @@ describe('App', () => {
       bridge.toUi.emit('levelCompleted', { position: { world: 1, level: 1 }, score: 9800 });
     });
     expect(screen.getByTestId('level-complete')).toHaveTextContent('Score 9800');
+    expect(screen.getByTestId('level-complete')).toHaveTextContent('Sakigus!');
     act(() => {
       bridge.toUi.emit('gameOver', { finalScore: 4100 });
     });

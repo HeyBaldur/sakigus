@@ -1,6 +1,6 @@
 # Art bible
 
-This document is the contract that keeps every screen of Climb the Ladder looking like the work of one hand. Each rule below was agreed with the project owner while reviewing World 1. If a new asset breaks a rule, change the asset, or change this document first in a reviewed pull request.
+This document is the contract that keeps every screen of Never surpass Elsor looking like the work of one hand. Each rule below was agreed with the project owner while reviewing World 1. If a new asset breaks a rule, change the asset, or change this document first in a reviewed pull request.
 
 ## 1. Style in one sentence
 

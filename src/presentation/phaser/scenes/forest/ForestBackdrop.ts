@@ -1,9 +1,10 @@
 import Phaser from 'phaser';
-import { LOGICAL_HEIGHT, LOGICAL_WIDTH } from '../../displayConfig.ts';
+import { LOGICAL_HEIGHT, LOGICAL_WIDTH, MAX_VIEW_WIDTH } from '../../displayConfig.ts';
 import { BACKDROP_LAYERS, forestKey } from './forestArt.ts';
 
 interface BackdropLayer {
   readonly sprite: Phaser.GameObjects.TileSprite;
+  readonly top: number;
   readonly scroll: number;
   readonly drift: number;
   readonly pulse: boolean;
@@ -21,17 +22,35 @@ export class ForestBackdrop {
         .setOrigin(0)
         .setScrollFactor(0);
       if (definition.additive) sprite.setBlendMode(Phaser.BlendModes.ADD);
-      this.layers.push({ sprite, scroll: definition.scroll, drift: 0, pulse: definition.additive });
+      this.layers.push({
+        sprite,
+        top: 0,
+        scroll: definition.scroll,
+        drift: 0,
+        pulse: definition.additive,
+      });
       for (const fog of FOG_BANDS.filter((band) => band.after === definition.name)) {
         const band = scene.add
           .tileSprite(0, fog.y, LOGICAL_WIDTH, 360, forestKey('fog'))
           .setOrigin(0)
           .setScrollFactor(0)
           .setAlpha(fog.alpha);
-        this.layers.push({ sprite: band, scroll: fog.scroll, drift: fog.drift, pulse: false });
+        this.layers.push({
+          sprite: band,
+          top: fog.y,
+          scroll: fog.scroll,
+          drift: fog.drift,
+          pulse: false,
+        });
       }
     }
     addFallingLeaves(scene);
+    onViewResize(scene, (frame) => {
+      for (const layer of this.layers) {
+        layer.sprite.setPosition(frame.x, frame.y + layer.top);
+        layer.sprite.setSize(frame.width, layer.sprite.height);
+      }
+    });
   }
 
   scrollTo(cameraX: number, time: number): void {
@@ -46,7 +65,7 @@ export class ForestBackdrop {
 const addFallingLeaves = (scene: Phaser.Scene): void => {
   scene.add
     .particles(0, 0, forestKey('leaf'), {
-      x: { min: -100, max: LOGICAL_WIDTH + 200 },
+      x: { min: -100, max: MAX_VIEW_WIDTH + 200 },
       y: -20,
       lifespan: 9000,
       speedX: { min: -70, max: -20 },
@@ -59,6 +78,45 @@ const addFallingLeaves = (scene: Phaser.Scene): void => {
     })
     .setScrollFactor(0.4, 0)
     .setDepth(55);
+};
+
+export interface ViewFrame {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly zoom: number;
+}
+
+export const viewFrame = (scene: Phaser.Scene): ViewFrame => {
+  const { width, height } = scene.scale;
+  const zoom = Math.max(1, height / LOGICAL_HEIGHT);
+  return {
+    x: (width / 2) * (1 - 1 / zoom),
+    y: (height / 2) * (1 - 1 / zoom),
+    width: width / zoom,
+    zoom,
+  };
+};
+
+export const onViewResize = (scene: Phaser.Scene, apply: (frame: ViewFrame) => void): void => {
+  const listener = (): void => {
+    const frame = viewFrame(scene);
+    scene.cameras.main.setZoom(frame.zoom);
+    apply(frame);
+  };
+  listener();
+  scene.scale.on(Phaser.Scale.Events.RESIZE, listener);
+  scene.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+    scene.scale.off(Phaser.Scale.Events.RESIZE, listener);
+  });
+};
+
+export const addViewVignette = (scene: Phaser.Scene, key: string): Phaser.GameObjects.Image => {
+  const vignette = scene.add.image(0, 0, key).setOrigin(0).setScrollFactor(0);
+  onViewResize(scene, (frame) => {
+    vignette.setPosition(frame.x, frame.y).setDisplaySize(frame.width, LOGICAL_HEIGHT);
+  });
+  return vignette;
 };
 
 export const addFireflies = (

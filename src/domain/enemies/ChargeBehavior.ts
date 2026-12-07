@@ -24,10 +24,10 @@ export class ChargeBehavior implements EnemyBehavior {
     this.facing = facingParameter(parameters);
     this.sightRange = numberParameter(parameters, 'sightRange', 420);
     this.sightHeight = numberParameter(parameters, 'sightHeight', 80);
-    this.windUpSeconds = numberParameter(parameters, 'windUpSeconds', 0.55);
-    this.chargeSpeed = numberParameter(parameters, 'chargeSpeed', 430);
-    this.recoverSeconds = numberParameter(parameters, 'recoverSeconds', 0.9);
-    this.wanderSpeed = numberParameter(parameters, 'wanderSpeed', 40);
+    this.windUpSeconds = numberParameter(parameters, 'windUpSeconds', 0.4);
+    this.chargeSpeed = numberParameter(parameters, 'chargeSpeed', 580);
+    this.recoverSeconds = numberParameter(parameters, 'recoverSeconds', 0.6);
+    this.wanderSpeed = numberParameter(parameters, 'wanderSpeed', 80);
   }
 
   update(senses: EnemySenses, deltaSeconds: number): EnemyCommand {

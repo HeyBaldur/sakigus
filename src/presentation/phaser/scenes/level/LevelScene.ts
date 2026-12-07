@@ -1,10 +1,6 @@
 import Phaser from 'phaser';
 import type { InputSource } from '../../../../application/ports/InputSource.ts';
-import {
-  GAME_ACTIONS,
-  idleSnapshot,
-  type ActionSnapshot,
-} from '../../../../domain/input/GameAction.ts';
+import { idleSnapshot, type ActionSnapshot } from '../../../../domain/input/GameAction.ts';
 import { createDefaultEnemyBehaviors } from '../../../../domain/enemies/enemyRegistry.ts';
 import type { EnemyParameters } from '../../../../domain/enemies/EnemyBehavior.ts';
 import {
@@ -12,7 +8,6 @@ import {
   entitiesOfType,
   isSolid,
   type LevelDefinition,
-  type LevelEntity,
 } from '../../../../domain/level/LevelDefinition.ts';
 import { MOVEMENT_TUNING } from '../../../../domain/player/movementTuning.values.ts';
 import {
@@ -37,14 +32,27 @@ import {
 } from '../../../../domain/run/RunState.ts';
 import type { HudSnapshot } from '../../../bridge/GameBridge.ts';
 import type { SceneServices } from '../../GameHandle.ts';
-import { ForestBackdrop, addFireflies } from '../forest/ForestBackdrop.ts';
-import { TERRAIN_KEY, forestKey } from '../forest/forestArt.ts';
+import { ForestBackdrop, addFireflies, addViewVignette } from '../forest/ForestBackdrop.ts';
+import { forestKey } from '../forest/forestArt.ts';
+import { buildTerrain, isOneWayTile } from './buildTerrain.ts';
 import { ENEMY_ARCHETYPES, EnemyActor, type GroundProbe } from './EnemyActor.ts';
 import { BLOCK_FEET_DROP, FEET_DROP, Hero, LOG_FEET_DROP } from './Hero.ts';
-import { DEPTH, GROUND_INSET, addLevelDecor } from './levelDecor.ts';
-import { GAME_FONT_FAMILY } from '../../../gameFont.ts';
+import { HomingPickups } from './HomingPickups.ts';
+import { mergePendingEdges, withoutEdges } from './inputEdges.ts';
+import { ACTOR_FEET, DEPTH, addLevelDecor } from './levelDecor.ts';
+import { LevelEffects } from './LevelEffects.ts';
+import { cellCenter, cellFloor, progressKey, tileKey, type WorldPoint } from './levelGrid.ts';
+import { MAX_BOLTS, SparkBolts } from './SparkBolts.ts';
+import { TouchTriggers } from './TouchTriggers.ts';
 
-const ONE_WAY_FIRST_TILE = 12;
+const GATE_SINK = 4;
+const GATE_DOOR_CENTER = 118;
+const CONTINUE_DELAY_SECONDS = 1.2;
+const CELEBRATION_CHIMES = 6;
+const CELEBRATION_TINTS = [0xc8ff8f, 0x7ff2e0, 0xffc94a, 0xb98bff] as const;
+const STOMP_TOLERANCE = 18;
+const SHATTER_POINTS = 50;
+const PIT_DEATH_MARGIN = 60;
 
 export const LEVEL_SCENE_KEY = 'level';
 export const TITLE_RETURN_SCENE_KEY = 'title';
@@ -52,42 +60,13 @@ export const TITLE_RETURN_SCENE_KEY = 'title';
 export interface LevelSceneData {
   readonly levelId: string;
   readonly run: RunState;
-  readonly checkpoint?: { readonly x: number; readonly y: number };
+  readonly checkpoint?: WorldPoint;
   readonly collected?: readonly string[];
 }
 
 type Status = 'playing' | 'dying' | 'clearing';
 type BlockKind = 'rune' | 'cracked' | 'spent';
-
-interface Bolt {
-  readonly image: Phaser.Physics.Arcade.Image;
-  readonly direction: number;
-  age: number;
-}
-
-const MAX_BOLTS = 2;
-const BOLT_SPEED = 620;
-const BOLT_GRAVITY = 2600;
-const BOLT_BOUNCE = 480;
-const BOLT_LIFETIME = 2.4;
-
-interface Homing {
-  readonly image: Phaser.GameObjects.Image;
-  readonly glow: Phaser.GameObjects.Image;
-  readonly onCollect: (x: number, y: number) => void;
-  speed: number;
-  active: boolean;
-}
-
-const HOMING_START_SPEED = 260;
-const HOMING_ACCELERATION = 2600;
-const HOMING_MAX_SPEED = 2400;
-const HOMING_CATCH_DISTANCE = 34;
-
-interface Trigger {
-  readonly area: Phaser.Geom.Rectangle;
-  readonly onTouch: () => void;
-}
+type DefeatCause = 'fade' | 'pit';
 
 interface Block {
   readonly image: Phaser.Physics.Arcade.Image;
@@ -97,39 +76,11 @@ interface Block {
   readonly contents?: string;
 }
 
-const keepPendingEdges = (pending: ActionSnapshot, latest: ActionSnapshot): ActionSnapshot =>
-  Object.fromEntries(
-    GAME_ACTIONS.map((action) => [
-      action,
-      {
-        held: latest[action].held,
-        pressed: pending[action].pressed || latest[action].pressed,
-        released: pending[action].released || latest[action].released,
-      },
-    ]),
-  ) as ActionSnapshot;
-
-const withoutEdges = (actions: ActionSnapshot): ActionSnapshot =>
-  Object.fromEntries(
-    Object.entries(actions).map(([action, state]) => [
-      action,
-      { held: state.held, pressed: false, released: false },
-    ]),
-  ) as ActionSnapshot;
-const STOMP_TOLERANCE = 18;
-
-const cellKey = (kind: string, column: number, row: number): string =>
-  `${kind}:${String(column)}:${String(row)}`;
-
-const cellCenter = (entity: LevelEntity): { x: number; y: number } => ({
-  x: entity.column * TILE_SIZE + TILE_SIZE / 2,
-  y: entity.row * TILE_SIZE + TILE_SIZE / 2,
-});
-
-const cellFloor = (entity: LevelEntity): { x: number; y: number } => ({
-  x: entity.column * TILE_SIZE + TILE_SIZE / 2,
-  y: (entity.row + 1) * TILE_SIZE,
-});
+const BLOCK_TEXTURES: Readonly<Record<BlockKind, string>> = {
+  rune: 'runeBlock',
+  cracked: 'crackedBlock',
+  spent: 'spentBlock',
+};
 
 export class LevelScene extends Phaser.Scene implements GroundProbe {
   private readonly dependencies: SceneServices;
@@ -140,16 +91,16 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
   private hero!: Hero;
   private inputSource!: InputSource;
   private backdrop!: ForestBackdrop;
+  private effects!: LevelEffects;
+  private triggers!: TouchTriggers;
+  private homingPickups!: HomingPickups;
+  private bolts!: SparkBolts;
   private enemies: EnemyActor[] = [];
   private blocks = new Map<string, Block>();
   private blockGroup!: Phaser.Physics.Arcade.StaticGroup;
-  private bumpCandidates: Block[] = [];
-  private triggers: Trigger[] = [];
-  private homing: Homing[] = [];
-  private bolts: Bolt[] = [];
+  private queuedBlockHits: Block[] = [];
   private pendingCasts = 0;
-  private boltGroup!: Phaser.Physics.Arcade.Group;
-  private checkpoint: { readonly x: number; readonly y: number } | undefined;
+  private checkpoint: WorldPoint | undefined;
   private collected = new Set<string>();
   private lastHudKey = '';
   private worldHeight = 0;
@@ -168,10 +119,7 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
     this.status = 'playing';
     this.enemies = [];
     this.blocks = new Map();
-    this.bumpCandidates = [];
-    this.triggers = [];
-    this.homing = [];
-    this.bolts = [];
+    this.queuedBlockHits = [];
     this.pendingCasts = 0;
     this.lastHudKey = '';
   }
@@ -182,70 +130,112 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
     this.level = loaded.value;
     const worldWidth = this.level.columns * TILE_SIZE;
     this.worldHeight = this.level.rows * TILE_SIZE;
+    this.effects = new LevelEffects(this);
+    this.triggers = new TouchTriggers();
+    this.homingPickups = new HomingPickups(this, this.effects);
     this.backdrop = new ForestBackdrop(this);
     addLevelDecor(this, this.level);
-    const terrain = this.createTerrain();
+    const terrain = buildTerrain(this, this.level);
     this.createBlocks();
-    this.boltGroup = this.physics.add.group({ allowGravity: false });
-    this.physics.add.collider(this.boltGroup, terrain);
-    this.physics.add.collider(this.boltGroup, this.blockGroup);
-    const start = this.checkpoint ?? this.startPosition();
-    this.hero = new Hero(this, start.x, start.y, MOVEMENT_TUNING, this.run.power);
-    this.hero.setSurfaceDrop((x, y) => {
-      const column = Math.floor(x / TILE_SIZE);
-      const row = Math.floor((y + 4) / TILE_SIZE);
-      if (this.blocks.has(`${String(column)}:${String(row)}`)) return BLOCK_FEET_DROP;
-      const tile = terrain.getTileAt(column, row) as Phaser.Tilemaps.Tile | null;
-      return (tile?.index ?? -1) >= ONE_WAY_FIRST_TILE ? LOG_FEET_DROP : FEET_DROP;
-    });
-    this.hero.sprite.setDepth(DEPTH.hero);
+    this.bolts = new SparkBolts(this, this.effects);
+    this.physics.add.collider(this.bolts.group, terrain);
+    this.physics.add.collider(this.bolts.group, this.blockGroup);
+    this.createHero(terrain);
     this.createEnemies(terrain);
     this.createPickups();
+    this.createCheckpoints();
     this.createGoal();
-    this.physics.add.collider(this.hero.sprite, terrain);
-    this.physics.add.collider(this.hero.sprite, this.blockGroup, (_hero, block) => {
-      this.considerBump(block as Phaser.Physics.Arcade.Image);
-    });
     addFireflies(this, worldWidth, this.worldHeight, 0xd8ff9a).setDepth(DEPTH.effects);
-    this.add
-      .image(0, 0, forestKey('vignette'))
-      .setOrigin(0)
-      .setScrollFactor(0)
-      .setDepth(DEPTH.vignette);
+    addViewVignette(this, forestKey('vignette')).setDepth(DEPTH.vignette);
     this.physics.world.setBounds(0, 0, worldWidth, this.worldHeight + 400);
     this.physics.world.setBoundsCollision(true, true, false, false);
     this.hero.body.setCollideWorldBounds(true);
-    const camera = this.cameras.main;
-    camera.setBounds(0, 0, worldWidth, this.worldHeight);
-    camera.startFollow(this.hero.sprite, true, 0.12, 0.1, 0, 80);
-    camera.setDeadzone(140, 140);
-    camera.fadeIn(350, 0, 0, 0);
-    this.inputSource = this.dependencies.input;
-    this.inputSource.poll();
-    this.actions = idleSnapshot();
-    const world = this.physics.world;
-    world.on(Phaser.Physics.Arcade.Events.WORLD_STEP, this.fixedStep);
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      this.events.off(Phaser.Scenes.Events.RESUME);
-      world.off(Phaser.Physics.Arcade.Events.WORLD_STEP, this.fixedStep);
-    });
-    this.events.on(Phaser.Scenes.Events.RESUME, () => {
-      this.inputSource.poll();
-    });
+    this.followHero(worldWidth);
+    this.listenForInput();
     this.dependencies.audio.playMusic('forest');
     this.dependencies.bridge.toUi.emit('screenChanged', { screen: 'level' });
-    this.emitHud();
+    this.publishHud();
   }
 
   override update(time: number): void {
     this.backdrop.scrollTo(this.cameras.main.scrollX, time);
-    this.actions = keepPendingEdges(this.actions, this.inputSource.poll());
+    this.actions = mergePendingEdges(this.actions, this.inputSource.poll());
     if (this.status === 'playing' && this.actions.pause.pressed) {
       this.dependencies.audio.play('pause');
       this.dependencies.bridge.toUi.emit('pauseRequested', {});
     }
     this.hero.syncGlow();
-    this.emitHud();
+    this.publishHud();
+    this.reportProbe();
+  }
+
+  isSolidAt(worldX: number, worldY: number): boolean {
+    const column = Math.floor(worldX / TILE_SIZE);
+    const row = Math.floor(worldY / TILE_SIZE);
+    return isSolid(this.level, column, row) || this.blocks.has(tileKey(column, row));
+  }
+
+  private readonly stepSimulation = (deltaSeconds: number): void => {
+    if (this.status !== 'playing') return;
+    const actions = this.actions;
+    this.actions = withoutEdges(actions);
+    this.stepHero(actions, deltaSeconds);
+    if (actions.attack.pressed) this.castSpark();
+    this.bolts.step(deltaSeconds, this.cameras.main.worldView, this.enemies, (enemy) => {
+      this.defeatEnemyWithBolt(enemy);
+    });
+    this.homingPickups.chase(this.heroChest(), deltaSeconds);
+    this.hitNearestQueuedBlock();
+    this.stepEnemies(deltaSeconds);
+    this.resolveHeroContacts();
+    this.run = tickClock(this.run, deltaSeconds);
+    if (this.run.secondsLeft <= 0) this.loseLife('fade');
+    if (this.hero.sprite.y > this.worldHeight + PIT_DEATH_MARGIN) this.loseLife('pit');
+    this.hero.body.resetFlags();
+    for (const enemy of this.enemies) enemy.body.resetFlags();
+  };
+
+  private createHero(terrain: Phaser.Tilemaps.TilemapLayer): void {
+    const start = this.checkpoint ?? this.startPosition();
+    this.hero = new Hero(this, start.x, start.y, MOVEMENT_TUNING, this.run.power);
+    this.hero.setFeetDropProbe((x, y) => {
+      const column = Math.floor(x / TILE_SIZE);
+      const row = Math.floor((y + 4) / TILE_SIZE);
+      if (this.blocks.has(tileKey(column, row))) return BLOCK_FEET_DROP;
+      const tile = terrain.getTileAt(column, row) as Phaser.Tilemaps.Tile | null;
+      return isOneWayTile(tile?.index ?? -1) ? LOG_FEET_DROP : FEET_DROP;
+    });
+    this.hero.sprite.setDepth(DEPTH.hero);
+    this.physics.add.collider(this.hero.sprite, terrain);
+    this.physics.add.collider(this.hero.sprite, this.blockGroup, (_hero, block) => {
+      this.queueBlockHit(block as Phaser.Physics.Arcade.Image);
+    });
+  }
+
+  private followHero(worldWidth: number): void {
+    const camera = this.cameras.main;
+    camera.setBounds(0, 0, worldWidth, this.worldHeight);
+    camera.startFollow(this.hero.sprite, true, 0.12, 0.1, 0, 80);
+    camera.setDeadzone(140, 140);
+    camera.fadeIn(350, 0, 0, 0);
+  }
+
+  private listenForInput(): void {
+    this.inputSource = this.dependencies.input;
+    this.inputSource.poll();
+    this.actions = idleSnapshot();
+    const world = this.physics.world;
+    world.on(Phaser.Physics.Arcade.Events.WORLD_STEP, this.stepSimulation);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.events.off(Phaser.Scenes.Events.RESUME);
+      world.off(Phaser.Physics.Arcade.Events.WORLD_STEP, this.stepSimulation);
+    });
+    this.events.on(Phaser.Scenes.Events.RESUME, () => {
+      this.inputSource.poll();
+    });
+  }
+
+  private reportProbe(): void {
     this.dependencies.reportHero?.({
       x: this.hero.sprite.x,
       y: this.hero.sprite.y,
@@ -255,65 +245,43 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
       score: this.run.score,
       cameraX: this.cameras.main.scrollX,
       frame: this.hero.animationFrame,
-      bolts: this.bolts.map((bolt) => ({
-        x: Math.round(bolt.image.x),
-        y: Math.round(bolt.image.y),
-      })),
+      bolts: this.bolts.positions,
       enemies: this.enemies.map((enemy) => ({ x: enemy.sprite.x, y: enemy.sprite.y })),
     });
   }
 
-  private readonly fixedStep = (deltaSeconds: number): void => {
-    if (this.status !== 'playing') return;
-    const actions = this.actions;
-    this.actions = withoutEdges(actions);
-    this.stepHero(actions, deltaSeconds);
-    if (actions.attack.pressed) this.castSpark();
-    this.stepBolts(deltaSeconds);
-    this.stepHoming(deltaSeconds);
-    this.resolveBump();
-    this.stepEnemies(deltaSeconds);
-    this.checkContacts();
-    this.run = tickClock(this.run, deltaSeconds);
-    if (this.run.secondsLeft <= 0) this.defeat();
-    if (this.hero.sprite.y > this.worldHeight + 60) this.defeat();
-    this.hero.body.resetFlags();
-    for (const enemy of this.enemies) enemy.body.resetFlags();
-  };
-
-  private addTrigger(area: Phaser.Geom.Rectangle, onTouch: () => void): void {
-    this.triggers.push({ area, onTouch });
+  private heroChest(): WorldPoint {
+    return {
+      x: this.hero.sprite.x,
+      y: this.hero.sprite.y - this.hero.sprite.displayHeight * 0.5,
+    };
   }
 
-  private checkContacts(): void {
+  private heroBounds(): Phaser.Geom.Rectangle {
     const body = this.hero.body;
-    const heroArea = new Phaser.Geom.Rectangle(body.x, body.y, body.width, body.height);
-    const touched = this.triggers.filter((trigger) =>
-      Phaser.Geom.Intersects.RectangleToRectangle(heroArea, trigger.area),
-    );
-    if (touched.length > 0) {
-      this.triggers = this.triggers.filter((trigger) => !touched.includes(trigger));
-      for (const trigger of touched) trigger.onTouch();
-    }
-    for (const enemy of this.enemies) {
-      if (enemy.isAlive && Phaser.Geom.Intersects.RectangleToRectangle(heroArea, enemy.hurtArea()))
-        this.touchEnemy(enemy);
-    }
+    return new Phaser.Geom.Rectangle(body.x, body.y, body.width, body.height);
   }
 
-  isSolidAt(worldX: number, worldY: number): boolean {
-    const column = Math.floor(worldX / TILE_SIZE);
-    const row = Math.floor(worldY / TILE_SIZE);
-    return isSolid(this.level, column, row) || this.blocks.has(`${String(column)}:${String(row)}`);
+  private resolveHeroContacts(): void {
+    const bounds = this.heroBounds();
+    this.triggers.fireTouched(bounds);
+    for (const enemy of this.enemies) {
+      if (enemy.isAlive && Phaser.Geom.Intersects.RectangleToRectangle(bounds, enemy.hurtArea()))
+        this.resolveEnemyContact(enemy);
+    }
   }
 
   private stepHero(actions: ActionSnapshot, deltaSeconds: number): void {
     const events = this.hero.step(actions, deltaSeconds);
+    const { x, y } = this.hero.sprite;
     if (events.includes('jumped')) {
       this.dependencies.audio.play('jump');
-      this.dust(6);
+      this.effects.footstepDust(x, y, 6);
     }
-    if (events.includes('landed')) this.dust(10);
+    if (events.includes('landed')) {
+      if (this.hero.hardLanding) this.effects.hardLandingDust(x, this.hero.body.bottom);
+      else this.effects.footstepDust(x, y, 10);
+    }
     if (this.hero.grounded) this.run = resetStompChain(this.run);
   }
 
@@ -327,28 +295,7 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
     this.enemies = this.enemies.filter((enemy) => enemy.isAlive);
   }
 
-  private createTerrain(): Phaser.Tilemaps.TilemapLayer {
-    const rows = Array.from({ length: this.level.rows }, (_, row) =>
-      Array.from(
-        { length: this.level.columns },
-        (_, column) => (this.level.terrain[row * this.level.columns + column] ?? 0) - 1,
-      ),
-    );
-    const map = this.make.tilemap({ data: rows, tileWidth: TILE_SIZE, tileHeight: TILE_SIZE });
-    const tileset = map.addTilesetImage(TERRAIN_KEY, TERRAIN_KEY, TILE_SIZE, TILE_SIZE, 0, 0);
-    if (tileset === null) throw new Error('Terrain tileset failed to load');
-    const layer = map.createLayer(0, tileset, 0, 0);
-    if (!(layer instanceof Phaser.Tilemaps.TilemapLayer))
-      throw new Error('Terrain layer failed to build');
-    layer.setCollisionByExclusion([-1]);
-    layer.forEachTile((tile) => {
-      if (tile.index >= ONE_WAY_FIRST_TILE) tile.setCollision(false, false, true, false);
-    });
-    layer.setDepth(DEPTH.terrain);
-    return layer;
-  }
-
-  private startPosition(): { x: number; y: number } {
+  private startPosition(): WorldPoint {
     const start = entitiesOfType(this.level, 'playerStart')[0];
     if (start === undefined) throw new Error('Level has no player start');
     return cellFloor(start);
@@ -366,22 +313,16 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
         kind: 'cracked' as const,
       })),
     ];
-    for (const definition of definitions) {
-      const { entity } = definition;
-      if (this.collected.has(cellKey('shattered', entity.column, entity.row))) continue;
-      const kind: BlockKind = this.collected.has(cellKey('spent', entity.column, entity.row))
+    for (const { entity, kind: startKind } of definitions) {
+      if (this.collected.has(progressKey('shattered', entity.column, entity.row))) continue;
+      const kind: BlockKind = this.collected.has(progressKey('spent', entity.column, entity.row))
         ? 'spent'
-        : definition.kind;
+        : startKind;
       const center = cellCenter(entity);
-      const textures: Record<BlockKind, string> = {
-        rune: 'runeBlock',
-        cracked: 'crackedBlock',
-        spent: 'spentBlock',
-      };
       const image = this.blockGroup.create(
         center.x,
         center.y,
-        forestKey(textures[kind]),
+        forestKey(BLOCK_TEXTURES[kind]),
       ) as Phaser.Physics.Arcade.Image;
       image.setDepth(DEPTH.terrain + 1);
       const contents = entity.properties['contents'];
@@ -390,13 +331,13 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
           ? { image, column: entity.column, row: entity.row, kind, contents }
           : { image, column: entity.column, row: entity.row, kind };
       image.setData('block', block);
-      this.blocks.set(`${String(entity.column)}:${String(entity.row)}`, block);
-      if (kind === 'rune') this.addGlow(center.x, center.y, 0xffc94a, 1.6, 0.25);
+      this.blocks.set(tileKey(entity.column, entity.row), block);
+      if (kind === 'rune') this.effects.glow(center.x, center.y, 0xffc94a, 1.6, 0.25);
     }
   }
 
   private createEnemies(terrain: Phaser.Tilemaps.TilemapLayer): void {
-    const registry = createDefaultEnemyBehaviors();
+    const behaviors = createDefaultEnemyBehaviors();
     for (const entity of entitiesOfType(this.level, 'enemy')) {
       const archetype = ENEMY_ARCHETYPES[String(entity.properties['enemyType'])];
       if (archetype === undefined) continue;
@@ -407,7 +348,7 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
         floor.x,
         floor.y,
         archetype,
-        registry.create(archetype.behavior, parameters),
+        behaviors.create(archetype.behavior, parameters),
       );
       enemy.setDepth(DEPTH.enemies);
       this.physics.add.collider(enemy.sprite, terrain);
@@ -418,10 +359,10 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
 
   private createPickups(): void {
     for (const entity of entitiesOfType(this.level, 'gem')) {
-      const key = cellKey('gem', entity.column, entity.row);
+      const key = progressKey('gem', entity.column, entity.row);
       if (this.collected.has(key)) continue;
       const center = cellCenter(entity);
-      const glow = this.addGlow(center.x, center.y, 0x5cf2cf, 1.3, 0.45);
+      const glow = this.effects.glow(center.x, center.y, 0x5cf2cf, 1.3, 0.45);
       const gem = this.add
         .image(center.x, center.y, forestKey('gem'))
         .setDepth(DEPTH.pickups)
@@ -435,21 +376,21 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
         ease: 'Sine.easeInOut',
         delay: (entity.column * 120) % 900,
       });
-      this.addTrigger(new Phaser.Geom.Rectangle(center.x - 18, center.y - 22, 36, 44), () => {
+      this.triggers.add(new Phaser.Geom.Rectangle(center.x - 18, center.y - 22, 36, 44), () => {
         gem.destroy();
         glow.destroy();
         this.collected.add(key);
         const livesBefore = this.run.lives;
         this.run = collectGem(RUN_RULES, this.run);
-        this.sparkle(center.x, center.y, 0x5cf2cf);
+        this.effects.sparkle(center.x, center.y, 0x5cf2cf);
         this.dependencies.audio.play(this.run.lives > livesBefore ? 'powerUp' : 'gem');
       });
     }
     for (const entity of entitiesOfType(this.level, 'relic')) {
-      const key = cellKey('relic', entity.column, entity.row);
+      const key = progressKey('relic', entity.column, entity.row);
       if (this.collected.has(key)) continue;
       const center = cellCenter(entity);
-      const glow = this.addGlow(center.x, center.y, 0xffc94a, 2.2, 0.55);
+      const glow = this.effects.glow(center.x, center.y, 0xffc94a, 2.2, 0.55);
       const relic = this.add.image(center.x, center.y, forestKey('relic')).setDepth(DEPTH.pickups);
       this.tweens.add({
         targets: relic,
@@ -459,29 +400,34 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
         repeat: -1,
         ease: 'Sine.easeInOut',
       });
-      this.addTrigger(new Phaser.Geom.Rectangle(center.x - 22, center.y - 24, 44, 48), () => {
+      this.triggers.add(new Phaser.Geom.Rectangle(center.x - 22, center.y - 24, 44, 48), () => {
         relic.destroy();
         glow.destroy();
         this.collected.add(key);
         this.run = collectRelic(RUN_RULES, this.run);
-        this.sparkle(center.x, center.y, 0xffc94a);
-        this.popScore(center.x, center.y, RUN_RULES.relicPoints);
+        this.effects.sparkle(center.x, center.y, 0xffc94a);
+        this.effects.floatingScore(center.x, center.y, RUN_RULES.relicPoints);
         this.dependencies.audio.play('relic');
       });
     }
+  }
+
+  private createCheckpoints(): void {
     for (const entity of entitiesOfType(this.level, 'checkpoint')) {
       const floor = cellFloor(entity);
       const reached = this.checkpoint !== undefined && Math.abs(this.checkpoint.x - floor.x) < 1;
       const totem = this.add
-        .image(floor.x, floor.y + GROUND_INSET, forestKey(reached ? 'totemActive' : 'totem'))
+        .image(floor.x, floor.y + ACTOR_FEET, forestKey(reached ? 'totemActive' : 'totem'))
         .setOrigin(0.5, 1)
         .setDepth(DEPTH.pickups);
-      if (reached) this.addGlow(floor.x, floor.y - 70, 0xc8ff8f, 2.6, 0.5);
-      if (reached) continue;
-      this.addTrigger(new Phaser.Geom.Rectangle(floor.x - 28, floor.y - 128, 56, 128), () => {
+      if (reached) {
+        this.effects.glow(floor.x, floor.y - 70, 0xc8ff8f, 2.6, 0.5);
+        continue;
+      }
+      this.triggers.add(new Phaser.Geom.Rectangle(floor.x - 28, floor.y - 128, 56, 128), () => {
         totem.setTexture(forestKey('totemActive'));
-        this.addGlow(floor.x, floor.y - 70, 0xc8ff8f, 2.6, 0.5);
-        this.sparkle(floor.x, floor.y - 70, 0xc8ff8f);
+        this.effects.glow(floor.x, floor.y - 70, 0xc8ff8f, 2.6, 0.5);
+        this.effects.sparkle(floor.x, floor.y - 70, 0xc8ff8f);
         this.checkpoint = floor;
         this.dependencies.audio.play('checkpoint');
       });
@@ -492,60 +438,64 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
     const goal = entitiesOfType(this.level, 'goal')[0];
     if (goal === undefined) return;
     const floor = cellFloor(goal);
+    const base = floor.y + ACTOR_FEET + GATE_SINK;
+    const doorY = base - GATE_DOOR_CENTER;
+    this.add
+      .image(floor.x, base, forestKey('gate'))
+      .setOrigin(0.5, 1)
+      .setDepth(DEPTH.terrain - 1);
     const core = this.add
-      .image(floor.x, floor.y - 96, forestKey('portalCore'))
-      .setDepth(DEPTH.pickups - 1)
+      .image(floor.x, doorY, forestKey('portalCore'))
+      .setScale(0.95, 1.3)
+      .setAlpha(0.55)
+      .setDepth(DEPTH.terrain - 0.5)
       .setBlendMode(Phaser.BlendModes.ADD);
     this.tweens.add({
       targets: core,
-      scaleX: 1.08,
-      scaleY: 0.96,
-      alpha: 0.75,
+      scaleX: 1.02,
+      scaleY: 1.22,
+      alpha: 0.35,
       duration: 900,
       yoyo: true,
       repeat: -1,
       ease: 'Sine.easeInOut',
     });
-    this.addGlow(floor.x, floor.y - 96, 0x7ff2e0, 4, 0.35);
+    this.effects.glow(floor.x, doorY, 0x7ff2e0, 3.4, 0.3);
     this.add
-      .image(floor.x, floor.y + GROUND_INSET, forestKey('portal'))
-      .setOrigin(0.5, 1)
-      .setDepth(DEPTH.pickups);
-    this.add
-      .particles(floor.x, floor.y - 96, forestKey('glow'), {
-        emitZone: { type: 'edge', source: new Phaser.Geom.Ellipse(0, 0, 100, 140), quantity: 24 },
-        lifespan: 900,
-        scale: { start: 0.2, end: 0 },
-        speed: { min: 10, max: 30 },
+      .particles(floor.x, doorY, forestKey('glow'), {
+        emitZone: { type: 'random', source: new Phaser.Geom.Ellipse(0, 0, 90, 180), quantity: 1 },
+        lifespan: 1400,
+        scale: { start: 0.16, end: 0 },
+        speedY: { min: -30, max: -10 },
         tint: 0x9ffff0,
         blendMode: Phaser.BlendModes.ADD,
-        frequency: 60,
+        frequency: 110,
       })
-      .setDepth(DEPTH.pickups + 1);
-    this.addTrigger(new Phaser.Geom.Rectangle(floor.x - 28, floor.y - 155, 56, 150), () => {
-      this.clearLevel(floor.x);
+      .setDepth(DEPTH.terrain - 0.4);
+    this.triggers.add(new Phaser.Geom.Rectangle(floor.x - 28, floor.y - 155, 56, 150), () => {
+      this.enterGate(floor.x, floor.y, doorY);
     });
   }
 
-  private considerBump(image: Phaser.Physics.Arcade.Image): void {
+  private queueBlockHit(image: Phaser.Physics.Arcade.Image): void {
     const block = image.getData('block') as Block | undefined;
     const body = this.hero.body;
     if (block === undefined || !body.touching.up) return;
     if (Math.abs((image.body as Phaser.Physics.Arcade.StaticBody).bottom - body.top) > 12) return;
-    this.bumpCandidates.push(block);
+    this.queuedBlockHits.push(block);
   }
 
-  private resolveBump(): void {
-    if (this.bumpCandidates.length === 0) return;
+  private hitNearestQueuedBlock(): void {
+    if (this.queuedBlockHits.length === 0) return;
     const heroX = this.hero.sprite.x;
-    const target = [...this.bumpCandidates].sort(
+    const target = [...this.queuedBlockHits].sort(
       (a, b) => Math.abs(a.image.x - heroX) - Math.abs(b.image.x - heroX),
     )[0];
-    this.bumpCandidates = [];
-    if (target !== undefined) this.bump(target);
+    this.queuedBlockHits = [];
+    if (target !== undefined) this.hitBlock(target);
   }
 
-  private bump(block: Block): void {
+  private hitBlock(block: Block): void {
     if (block.kind === 'spent') {
       this.dependencies.audio.play('bump');
       return;
@@ -566,26 +516,29 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
       this.dependencies.audio.play('bump');
       return;
     }
+    this.spendRuneBlock(block);
+  }
+
+  private spendRuneBlock(block: Block): void {
     block.kind = 'spent';
-    this.collected.add(cellKey('spent', block.column, block.row));
-    block.image.setTexture(forestKey('spentBlock'));
+    this.collected.add(progressKey('spent', block.column, block.row));
+    block.image.setTexture(forestKey(BLOCK_TEXTURES.spent));
     if (block.contents === 'growPotion') {
-      this.spawnPotion(block);
+      this.releasePowerUp(block, 'potion', 0xff4f7e, collectPowerUp);
       return;
     }
     if (block.contents === 'sparkOrb') {
-      this.spawnSparkOrb(block);
+      this.releasePowerUp(block, 'sparkOrb', 0xb98bff, collectSparkOrb);
       return;
     }
-    this.popGem(block.image.x, block.image.y - TILE_SIZE);
+    this.popGemFrom(block);
   }
 
   private knockEnemiesAbove(block: Block): void {
+    const blockTop = (block.image.body as Phaser.Physics.Arcade.StaticBody).top;
     for (const enemy of this.enemies) {
       const dx = Math.abs(enemy.sprite.x - block.image.x);
-      const dy = Math.abs(
-        enemy.body.bottom - (block.image.body as Phaser.Physics.Arcade.StaticBody).top,
-      );
+      const dy = Math.abs(enemy.body.bottom - blockTop);
       if (dx < TILE_SIZE * 0.8 && dy < 10) {
         enemy.knockOut();
         this.run = registerStomp(RUN_RULES, this.run);
@@ -597,206 +550,74 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
   private shatter(block: Block): void {
     const { x, y } = block.image;
     this.knockEnemiesAbove(block);
-    this.blocks.delete(`${String(block.column)}:${String(block.row)}`);
-    this.collected.add(cellKey('shattered', block.column, block.row));
+    this.blocks.delete(tileKey(block.column, block.row));
+    this.collected.add(progressKey('shattered', block.column, block.row));
     block.image.destroy();
-    this.run = addPoints(this.run, 50);
+    this.run = addPoints(this.run, SHATTER_POINTS);
     this.dependencies.audio.play('breakBlock');
-    for (const [dx, dy] of [
-      [-1, -1],
-      [1, -1],
-      [-1, 0],
-      [1, 0],
-    ] as const) {
-      const shard = this.add
-        .image(x + dx * 14, y + dy * 14, forestKey('shard'))
-        .setDepth(DEPTH.effects);
-      this.tweens.add({ targets: shard, x: shard.x + dx * 140, duration: 800, ease: 'Linear' });
-      this.tweens.add({
-        targets: shard,
-        y: { from: shard.y, to: shard.y + 500 },
-        angle: dx * 540,
-        duration: 800,
-        ease: (progress: number) => -1.6 * progress + 2.6 * progress * progress,
-        onComplete: () => {
-          shard.destroy();
-        },
-      });
-    }
+    this.effects.brickRubble(x, y);
   }
 
-  private popGem(x: number, y: number): void {
-    const gem = this.add
-      .image(x, y + 20, forestKey('gem'))
-      .setDepth(DEPTH.effects)
-      .setScale(0.8);
-    this.tweens.add({
-      targets: gem,
-      y: y - 70,
-      scaleX: { from: 0.8, to: -0.8 },
-      duration: 320,
-      ease: 'Quad.easeOut',
-      yoyo: true,
-      onComplete: () => {
-        gem.destroy();
-      },
-    });
+  private popGemFrom(block: Block): void {
+    const x = block.image.x;
+    const y = block.image.y - TILE_SIZE;
+    this.effects.poppedGem(x, y);
     this.run = collectGem(RUN_RULES, this.run);
     this.dependencies.audio.play('gem');
-    this.popScore(x, y - 40, RUN_RULES.gemPoints);
+    this.effects.floatingScore(x, y - 40, RUN_RULES.gemPoints);
   }
 
-  private spawnPotion(block: Block): void {
-    this.releaseHoming(block, 'potion', 0xff4f7e, (x, y) => {
+  private releasePowerUp(
+    block: Block,
+    texture: string,
+    color: number,
+    collect: (rules: typeof RUN_RULES, run: RunState) => RunState,
+  ): void {
+    this.dependencies.audio.play('powerAppear');
+    this.homingPickups.release(block.image, texture, color, (x, y) => {
       const before = this.run.power;
-      this.run = collectPowerUp(RUN_RULES, this.run);
-      this.celebrate(x, y, 0xff4f7e, before);
+      this.run = collect(RUN_RULES, this.run);
+      this.absorbPowerUp(x, y, color, before);
     });
   }
 
-  private spawnSparkOrb(block: Block): void {
-    this.releaseHoming(block, 'sparkOrb', 0xb98bff, (x, y) => {
-      const before = this.run.power;
-      this.run = collectSparkOrb(RUN_RULES, this.run);
-      this.celebrate(x, y, 0xb98bff, before);
-    });
-  }
-
-  private celebrate(x: number, y: number, color: number, before: PowerLevel): void {
-    this.popScore(x, y, RUN_RULES.powerUpPoints);
-    this.sparkle(x, y, color);
+  private absorbPowerUp(x: number, y: number, color: number, before: PowerLevel): void {
+    this.effects.floatingScore(x, y, RUN_RULES.powerUpPoints);
+    this.effects.sparkle(x, y, color);
     this.dependencies.audio.play('powerUp');
     if (before !== this.run.power) this.hero.setPower(this.run.power, true);
   }
 
-  private releaseHoming(
-    block: Block,
-    texture: string,
-    color: number,
-    onCollect: (x: number, y: number) => void,
-  ): void {
-    this.dependencies.audio.play('powerAppear');
-    const { x, y } = block.image;
-    const glow = this.addGlow(x, y, color, 1.8, 0.6);
-    const image = this.add.image(x, y, forestKey(texture)).setDepth(DEPTH.terrain - 1);
-    const item: Homing = { image, glow, onCollect, speed: HOMING_START_SPEED, active: false };
-    this.homing.push(item);
-    this.tweens.add({
-      targets: [image, glow],
-      y: y - TILE_SIZE,
-      duration: 420,
-      ease: 'Back.easeOut',
-      onComplete: () => {
-        image.setDepth(DEPTH.effects);
-        item.active = true;
-      },
-    });
-    this.tweens.add({ targets: image, angle: 360, duration: 1400, repeat: -1 });
-  }
-
-  private stepHoming(deltaSeconds: number): void {
-    const targetX = this.hero.sprite.x;
-    const targetY = this.hero.sprite.y - this.hero.sprite.displayHeight * 0.5;
-    for (const item of this.homing) {
-      if (!item.active) continue;
-      const dx = targetX - item.image.x;
-      const dy = targetY - item.image.y;
-      const distance = Math.hypot(dx, dy);
-      if (distance < HOMING_CATCH_DISTANCE) {
-        item.active = false;
-        item.image.destroy();
-        item.glow.destroy();
-        item.onCollect(targetX, targetY);
-        continue;
-      }
-      item.speed = Math.min(HOMING_MAX_SPEED, item.speed + HOMING_ACCELERATION * deltaSeconds);
-      const travel = Math.min(distance, item.speed * deltaSeconds);
-      const x = item.image.x + (dx / distance) * travel;
-      const y = item.image.y + (dy / distance) * travel + Math.sin(item.image.angle / 30) * 1.5;
-      item.image.setPosition(x, y);
-      item.glow.setPosition(x, y);
-    }
-    this.homing = this.homing.filter((item) => item.image.active);
-  }
-
   private castSpark(): void {
-    if (!canCastSpark(this.run.power) || this.bolts.length + this.pendingCasts >= MAX_BOLTS) return;
+    if (!canCastSpark(this.run.power) || this.bolts.count + this.pendingCasts >= MAX_BOLTS) return;
     if (this.hero.isCasting) return;
     this.pendingCasts += 1;
-    this.hero.castPose((x, y, facing) => {
+    this.hero.playCastSwing((x, y, facing) => {
       this.pendingCasts -= 1;
-      if (this.status === 'playing' && canCastSpark(this.run.power)) this.releaseBolt(x, y, facing);
+      if (this.status !== 'playing' || !canCastSpark(this.run.power)) return;
+      this.dependencies.audio.play('cast');
+      this.bolts.fire(x, y, facing);
     });
   }
 
-  private releaseBolt(x: number, y: number, facing: -1 | 1): void {
-    this.dependencies.audio.play('cast');
-    const bolt = this.boltGroup.create(x, y, forestKey('bolt')) as Phaser.Physics.Arcade.Image;
-    bolt.setDepth(DEPTH.effects).setBlendMode(Phaser.BlendModes.ADD);
-    const body = bolt.body as Phaser.Physics.Arcade.Body;
-    body.setCircle(10, 6, 6);
-    body.setAllowGravity(true);
-    body.setGravityY(BOLT_GRAVITY);
-    body.setVelocity(facing * BOLT_SPEED, 240);
-    this.bolts.push({ image: bolt, direction: facing, age: 0 });
-    this.sparkle(x, y, 0xfff2b0);
+  private defeatEnemyWithBolt(enemy: EnemyActor): void {
+    const points = stompPoints(RUN_RULES, 0) * enemy.archetype.stompPointsMultiplier;
+    this.run = addPoints(this.run, points);
+    this.effects.floatingScore(enemy.sprite.x, enemy.sprite.y - 40, points);
+    enemy.knockOut();
+    this.dependencies.audio.play('stomp');
   }
 
-  private stepBolts(deltaSeconds: number): void {
-    for (const bolt of this.bolts) {
-      bolt.age += deltaSeconds;
-      const body = bolt.image.body as Phaser.Physics.Arcade.Body;
-      if (body.blocked.down) body.setVelocityY(-BOLT_BOUNCE);
-      body.setVelocityX(bolt.direction * BOLT_SPEED);
-      bolt.image.angle += bolt.direction * 18;
-      const view = this.cameras.main.worldView;
-      const offScreen = bolt.image.x < view.left - 40 || bolt.image.x > view.right + 40;
-      if (body.blocked.left || body.blocked.right || offScreen || bolt.age > BOLT_LIFETIME) {
-        this.popBolt(bolt);
-        continue;
-      }
-      const area = new Phaser.Geom.Rectangle(body.x, body.y, body.width, body.height);
-      const target = this.enemies.find(
-        (enemy) =>
-          enemy.isAlive && Phaser.Geom.Intersects.RectangleToRectangle(area, enemy.hurtArea()),
-      );
-      if (target !== undefined) {
-        const points = stompPoints(RUN_RULES, 0) * target.archetype.stompPointsMultiplier;
-        this.run = addPoints(this.run, points);
-        this.popScore(target.sprite.x, target.sprite.y - 40, points);
-        target.knockOut();
-        this.dependencies.audio.play('stomp');
-        this.popBolt(bolt);
-      }
-      body.resetFlags();
-    }
-    this.bolts = this.bolts.filter((bolt) => bolt.image.active);
-  }
-
-  private popBolt(bolt: Bolt): void {
-    this.sparkle(bolt.image.x, bolt.image.y, 0xb98bff);
-    bolt.image.destroy();
-  }
-
-  private touchEnemy(enemy: EnemyActor): void {
+  private resolveEnemyContact(enemy: EnemyActor): void {
     if (!enemy.isAlive || this.status !== 'playing') return;
-    const hero = this.hero.body;
-    const stomping =
-      this.hero.falling && hero.bottom - enemy.body.top <= STOMP_TOLERANCE + hero.velocity.y / 60;
-    if (stomping) {
-      const points =
-        stompPoints(RUN_RULES, this.run.stompChain) * enemy.archetype.stompPointsMultiplier;
-      this.run = registerStomp(RUN_RULES, this.run);
-      this.popScore(enemy.sprite.x, enemy.sprite.y - 40, points);
-      enemy.squash();
-      this.hero.bounce(this.actions.jump.held);
-      this.dependencies.audio.play('stomp');
+    if (this.isStomping(enemy)) {
+      this.stomp(enemy);
       return;
     }
     if (this.hero.isInvulnerable) return;
     const outcome = takeDamage(this.run);
     if (outcome.outcome === 'defeated') {
-      this.defeat();
+      this.loseLife('fade');
       return;
     }
     this.run = outcome.state;
@@ -805,54 +626,117 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
     this.dependencies.audio.play('hurt');
   }
 
-  private defeat(): void {
+  private isStomping(enemy: EnemyActor): boolean {
+    const hero = this.hero.body;
+    return (
+      this.hero.falling && hero.bottom - enemy.body.top <= STOMP_TOLERANCE + hero.velocity.y / 60
+    );
+  }
+
+  private stomp(enemy: EnemyActor): void {
+    const points =
+      stompPoints(RUN_RULES, this.run.stompChain) * enemy.archetype.stompPointsMultiplier;
+    this.run = registerStomp(RUN_RULES, this.run);
+    this.effects.floatingScore(enemy.sprite.x, enemy.sprite.y - 40, points);
+    enemy.squash();
+    this.hero.bounce(this.actions.jump.held);
+    this.dependencies.audio.play('stomp');
+  }
+
+  private loseLife(cause: DefeatCause): void {
     if (this.status !== 'playing') return;
     this.status = 'dying';
     this.dependencies.audio.stopMusic();
     this.dependencies.audio.play('defeat');
-    this.hero.playDefeat(() => {
-      this.run = loseLife(this.run, this.level.timeLimitSeconds);
-      this.emitHud();
-      if (isGameOver(this.run)) {
-        this.dependencies.audio.play('gameOver');
-        this.dependencies.bridge.toUi.emit('gameOver', { finalScore: this.run.score });
-        this.time.delayedCall(3800, () => {
-          this.scene.start(TITLE_RETURN_SCENE_KEY);
-        });
-        return;
-      }
-      this.dependencies.bridge.toUi.emit('lifeLost', { livesLeft: this.run.lives });
-      this.cameras.main.fadeOut(400, 0, 0, 0);
-      this.time.delayedCall(1400, () => {
-        const collected = [...this.collected];
-        const data: LevelSceneData =
-          this.checkpoint === undefined
-            ? { levelId: this.levelId, run: this.run, collected }
-            : { levelId: this.levelId, run: this.run, checkpoint: this.checkpoint, collected };
-        this.scene.restart(data);
+    if (cause === 'fade') this.effects.risingMist(this.hero.sprite.x, this.hero.sprite.y);
+    const onVanished = (): void => {
+      this.afterLifeLost();
+    };
+    if (cause === 'pit') this.hero.fallAway(onVanished);
+    else this.hero.evaporate(onVanished);
+  }
+
+  private afterLifeLost(): void {
+    this.run = loseLife(this.run, this.level.timeLimitSeconds);
+    this.publishHud();
+    if (isGameOver(this.run)) {
+      this.dependencies.audio.play('gameOver');
+      this.dependencies.bridge.toUi.emit('gameOver', { finalScore: this.run.score });
+      this.time.delayedCall(3800, () => {
+        this.scene.start(TITLE_RETURN_SCENE_KEY);
       });
+      return;
+    }
+    this.dependencies.bridge.toUi.emit('lifeLost', { livesLeft: this.run.lives });
+    this.cameras.main.fadeOut(400, 0, 0, 0);
+    this.time.delayedCall(1400, () => {
+      this.scene.restart(this.respawnData());
     });
   }
 
-  private clearLevel(portalX: number): void {
+  private respawnData(): LevelSceneData {
+    const collected = [...this.collected];
+    return this.checkpoint === undefined
+      ? { levelId: this.levelId, run: this.run, collected }
+      : { levelId: this.levelId, run: this.run, checkpoint: this.checkpoint, collected };
+  }
+
+  private enterGate(gateX: number, floorY: number, doorY: number): void {
     if (this.status !== 'playing') return;
     this.status = 'clearing';
     this.dependencies.audio.stopMusic();
     this.dependencies.audio.play('levelClear');
-    this.hero.walkInto(portalX, () => {
+    this.hero.celebrateAt(gateX, floorY, () => {
       this.run = completeLevel(RUN_RULES, this.run);
-      this.emitHud();
+      this.publishHud();
       this.dependencies.bridge.toUi.emit('levelCompleted', {
         position: { world: this.level.world, level: this.levelNumber() },
         score: this.run.score,
       });
-      this.time.delayedCall(4200, () => {
-        this.advance();
+      this.celebrateClear(gateX, doorY);
+      this.time.delayedCall(CONTINUE_DELAY_SECONDS * 1000, () => {
+        this.waitForContinue();
       });
     });
   }
 
-  private advance(): void {
+  private celebrateClear(gateX: number, doorY: number): void {
+    this.hero.playCastSwing((x, y) => {
+      this.effects.sparkle(x, y, CELEBRATION_TINTS[0]);
+    });
+    let bursts = 0;
+    this.time.addEvent({
+      delay: 360,
+      loop: true,
+      callback: () => {
+        bursts += 1;
+        const tint = CELEBRATION_TINTS[Phaser.Math.Between(0, CELEBRATION_TINTS.length - 1)];
+        this.effects.sparkle(
+          gateX + Phaser.Math.Between(-220, 220),
+          doorY - Phaser.Math.Between(80, 260),
+          tint ?? CELEBRATION_TINTS[0],
+        );
+        if (bursts <= CELEBRATION_CHIMES) this.dependencies.audio.play('gem');
+      },
+    });
+    this.effects.celebrationRain(gateX, doorY - 340, CELEBRATION_TINTS);
+  }
+
+  private waitForContinue(): void {
+    let done = false;
+    const proceed = (): void => {
+      if (done) return;
+      done = true;
+      this.input.keyboard?.off(Phaser.Input.Keyboard.Events.ANY_KEY_DOWN, proceed);
+      this.input.off(Phaser.Input.Events.POINTER_DOWN, proceed);
+      this.startNextLevel();
+    };
+    this.input.keyboard?.on(Phaser.Input.Keyboard.Events.ANY_KEY_DOWN, proceed);
+    this.input.on(Phaser.Input.Events.POINTER_DOWN, proceed);
+    this.dependencies.bridge.toUi.emit('continueReady', {});
+  }
+
+  private startNextLevel(): void {
     const ids = this.dependencies.levels.levelIds;
     const next = ids[ids.indexOf(this.levelId) + 1];
     if (next === undefined) {
@@ -868,7 +752,7 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
     return match?.[1] === undefined ? 1 : Number(match[1]);
   }
 
-  private emitHud(): void {
+  private publishHud(): void {
     const snapshot: HudSnapshot = {
       world: this.level.world,
       levelNameKey: this.level.nameKey,
@@ -882,81 +766,5 @@ export class LevelScene extends Phaser.Scene implements GroundProbe {
     if (key === this.lastHudKey) return;
     this.lastHudKey = key;
     this.dependencies.bridge.toUi.emit('hudUpdated', snapshot);
-  }
-
-  private addGlow(
-    x: number,
-    y: number,
-    tint: number,
-    scale: number,
-    alpha: number,
-  ): Phaser.GameObjects.Image {
-    return this.add
-      .image(x, y, forestKey('glow'))
-      .setTint(tint)
-      .setScale(scale)
-      .setAlpha(alpha)
-      .setBlendMode(Phaser.BlendModes.ADD)
-      .setDepth(DEPTH.pickups - 2);
-  }
-
-  private dust(amount: number): void {
-    const { x, y } = this.hero.sprite;
-    const puff = this.add
-      .particles(x, y - 4, forestKey('glow'), {
-        speedX: { min: -140, max: 140 },
-        speedY: { min: -60, max: -10 },
-        lifespan: 420,
-        scale: { start: 0.35, end: 0.05 },
-        alpha: { start: 0.55, end: 0 },
-        tint: 0xc9e6b0,
-        emitting: false,
-      })
-      .setDepth(DEPTH.effects);
-    puff.explode(amount);
-    this.time.delayedCall(500, () => {
-      puff.destroy();
-    });
-  }
-
-  private sparkle(x: number, y: number, tint: number): void {
-    const emitter = this.add
-      .particles(x, y, forestKey('glow'), {
-        speed: { min: 80, max: 260 },
-        lifespan: 520,
-        scale: { start: 0.35, end: 0 },
-        tint,
-        blendMode: Phaser.BlendModes.ADD,
-        emitting: false,
-      })
-      .setDepth(DEPTH.effects);
-    emitter.explode(16);
-    this.time.delayedCall(700, () => {
-      emitter.destroy();
-    });
-  }
-
-  private popScore(x: number, y: number, points: number): void {
-    const text = this.add
-      .text(x, y, String(points), {
-        fontFamily: GAME_FONT_FAMILY,
-        fontSize: '26px',
-        fontStyle: 'bold',
-        color: '#FFF4C8',
-        stroke: '#05110C',
-        strokeThickness: 6,
-      })
-      .setOrigin(0.5)
-      .setDepth(DEPTH.effects);
-    this.tweens.add({
-      targets: text,
-      y: y - 60,
-      alpha: 0,
-      duration: 800,
-      ease: 'Quad.easeOut',
-      onComplete: () => {
-        text.destroy();
-      },
-    });
   }
 }

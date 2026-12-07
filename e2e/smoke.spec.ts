@@ -9,13 +9,14 @@ test.describe('smoke test', () => {
 
     await expect(page.locator('main[data-game-state="ready"]')).toBeVisible();
     await expect(page.locator('canvas')).toHaveCount(1);
-    await expect(page).toHaveTitle('Climb the Ladder');
+    await expect(page).toHaveTitle('Never surpass Elsor');
     expect(pageErrors).toEqual([]);
   });
 
   test('switches the interface language to Spanish', async ({ page }) => {
-    await page.goto('./');
-    await page.getByRole('combobox', { name: 'Language' }).selectOption('es');
+    await page.goto('./?site');
+    await page.getByRole('combobox', { name: 'Language' }).click();
+    await page.getByRole('option', { name: 'Español' }).click();
     await expect(
       page.getByText('Un plataformas clásico de desplazamiento lateral por un bosque encantado.'),
     ).toBeVisible();

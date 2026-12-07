@@ -5,6 +5,7 @@ export interface MotorIntent {
   readonly run: boolean;
   readonly jumpPressed: boolean;
   readonly jumpHeld: boolean;
+  readonly fastFall?: boolean;
 }
 
 export interface MotorContact {
@@ -128,11 +129,15 @@ export const stepMotor = (
     : contact.hitCeiling
       ? Math.max(0, state.velocityY)
       : state.velocityY;
-  const rising = state.rising && startingVelocityY < 0 && intent.jumpHeld;
-  const gravity = gravityFor(tuning, startingVelocityY, rising, intent.jumpHeld);
+  const fastFall = intent.fastFall === true && !contact.grounded;
+  const rising = !fastFall && state.rising && startingVelocityY < 0 && intent.jumpHeld;
+  const gravity = fastFall
+    ? tuning.fastFallGravity
+    : gravityFor(tuning, startingVelocityY, rising, intent.jumpHeld);
+  const fallCap = fastFall ? tuning.fastFallMaxSpeed : tuning.maxFallSpeed;
   const velocityY = contact.grounded
     ? GROUND_STICK_VELOCITY
-    : Math.min(tuning.maxFallSpeed, startingVelocityY + gravity * deltaSeconds);
+    : Math.min(Math.max(fallCap, startingVelocityY), startingVelocityY + gravity * deltaSeconds);
   return {
     events,
     state: {

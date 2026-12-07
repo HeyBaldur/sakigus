@@ -1,5 +1,6 @@
 import {
   entitiesOfType,
+  isOneWay,
   isSolid,
   type LevelDefinition,
   type LevelEntity,
@@ -26,6 +27,27 @@ const createSolidity = (level: LevelDefinition): ((column: number, row: number) 
   return (column, row) => isSolid(level, column, row) || blockCells.has(cellKey(column, row));
 };
 
+type Solidity = (column: number, row: number) => boolean;
+
+const createWalls = (level: LevelDefinition): Solidity => {
+  const solid = createSolidity(level);
+  return (column, row) => solid(column, row) && !isOneWay(level, column, row);
+};
+
+const clearsBetween = (walls: Solidity, envelope: JumpEnvelope, from: Cell, to: Cell): boolean => {
+  const step = to.column > from.column ? 1 : -1;
+  const top = from.row - Math.floor(envelope.maxRiseTiles);
+  const bottom = Math.max(from.row, to.row);
+  for (let column = from.column + step; column !== to.column; column += step) {
+    let open = false;
+    for (let row = top; row <= bottom && !open; row += 1) {
+      open = !walls(column, row) && !walls(column, row - 1);
+    }
+    if (!open) return false;
+  }
+  return true;
+};
+
 const isStandable = (
   solid: (column: number, row: number) => boolean,
   column: number,
@@ -49,12 +71,12 @@ export const findStandableCells = (level: LevelDefinition): Cell[] => {
   return cells;
 };
 
-const canMove = (envelope: JumpEnvelope, from: Cell, to: Cell): boolean => {
+const canMove = (walls: Solidity, envelope: JumpEnvelope, from: Cell, to: Cell): boolean => {
   const rise = from.row - to.row;
   const distance = Math.abs(to.column - from.column);
   if (rise < -MAX_DROP_TILES) return false;
   if (rise <= 0 && distance <= 1) return true;
-  return distance <= envelope.reachForRise(rise);
+  return distance <= envelope.reachForRise(rise) && clearsBetween(walls, envelope, from, to);
 };
 
 export const reachableCells = (
@@ -63,6 +85,7 @@ export const reachableCells = (
   start: Cell,
 ): Set<string> => {
   const standable = findStandableCells(level);
+  const walls = createWalls(level);
   const visited = new Set<string>([cellKey(start.column, start.row)]);
   const queue: Cell[] = [start];
   while (queue.length > 0) {
@@ -70,7 +93,7 @@ export const reachableCells = (
     if (current === undefined) break;
     for (const candidate of standable) {
       const key = cellKey(candidate.column, candidate.row);
-      if (visited.has(key) || !canMove(envelope, current, candidate)) continue;
+      if (visited.has(key) || !canMove(walls, envelope, current, candidate)) continue;
       visited.add(key);
       queue.push(candidate);
     }
@@ -87,7 +110,90 @@ const isTouchable = (reachable: Set<string>, envelope: JumpEnvelope, target: Cel
   return false;
 };
 
+const cellsThatReach = (
+  level: LevelDefinition,
+  envelope: JumpEnvelope,
+  target: Cell,
+): Set<string> => {
+  const standable = findStandableCells(level);
+  const walls = createWalls(level);
+  const done = new Set<string>();
+  const queue: Cell[] = [];
+  for (const cell of standable) {
+    const below = cell.row - target.row;
+    if (
+      below >= 0 &&
+      below <= Math.ceil(envelope.maxRiseTiles) + 1 &&
+      Math.abs(cell.column - target.column) <= 1
+    ) {
+      done.add(cellKey(cell.column, cell.row));
+      queue.push(cell);
+    }
+  }
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (current === undefined) break;
+    for (const candidate of standable) {
+      const key = cellKey(candidate.column, candidate.row);
+      if (done.has(key) || !canMove(walls, envelope, candidate, current)) continue;
+      done.add(key);
+      queue.push(candidate);
+    }
+  }
+  return done;
+};
+
+export const findSoftLocks = (
+  level: LevelDefinition,
+  envelope: JumpEnvelope,
+  start: Cell,
+  goal: Cell,
+): Cell[] => {
+  const escape = cellsThatReach(level, envelope, goal);
+  return [...reachableCells(level, envelope, start)]
+    .filter((key) => !escape.has(key))
+    .map((key) => {
+      const [column, row] = key.split(':').map(Number);
+      return { column: column ?? 0, row: row ?? 0 };
+    })
+    .sort((left, right) => left.column - right.column || left.row - right.row);
+};
+
 export type LevelProblem = string;
+
+const REWARD_TYPES: readonly string[] = ['gem', 'relic'];
+
+export interface LogRun {
+  readonly row: number;
+  readonly first: number;
+  readonly last: number;
+}
+
+export const findLogRuns = (level: LevelDefinition): LogRun[] => {
+  const runs: LogRun[] = [];
+  for (let row = 0; row < level.rows; row += 1) {
+    let column = 0;
+    while (column < level.columns) {
+      if (!isOneWay(level, column, row)) {
+        column += 1;
+        continue;
+      }
+      const first = column;
+      while (column < level.columns && isOneWay(level, column, row)) column += 1;
+      runs.push({ row, first, last: column - 1 });
+    }
+  }
+  return runs;
+};
+
+const hasReward = (level: LevelDefinition, run: LogRun): boolean =>
+  level.entities.some(
+    (entity) =>
+      REWARD_TYPES.includes(entity.type) &&
+      entity.column >= run.first &&
+      entity.column <= run.last &&
+      entity.row === run.row - 1,
+  );
 
 const describe = (entity: LevelEntity): string =>
   `${entity.type} #${String(entity.id)} at ${String(entity.column)},${String(entity.row)}`;
@@ -109,6 +215,19 @@ export const validateLevel = (level: LevelDefinition, envelope: JumpEnvelope): L
   for (const goal of goals) {
     if (!isTouchable(reachable, envelope, goal))
       problems.push(`${describe(goal)} is not reachable`);
+  }
+  const goal = goals[0];
+  if (goal !== undefined) {
+    for (const cell of findSoftLocks(level, envelope, start, goal))
+      problems.push(
+        `soft-lock: from ${String(cell.column)},${String(cell.row)} the goal can no longer be reached`,
+      );
+  }
+  for (const run of findLogRuns(level)) {
+    if (!hasReward(level, run))
+      problems.push(
+        `empty log: row ${String(run.row)} columns ${String(run.first)}-${String(run.last)} has no reward right above it`,
+      );
   }
   for (const target of [
     ...entitiesOfType(level, 'relic'),

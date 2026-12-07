@@ -28,5 +28,10 @@ export const isSolid = (level: LevelDefinition, column: number, row: number): bo
   return (level.terrain[row * level.columns + column] ?? 0) !== 0;
 };
 
+export const ONE_WAY_FIRST_GID = 13;
+
+export const isOneWay = (level: LevelDefinition, column: number, row: number): boolean =>
+  (level.terrain[row * level.columns + column] ?? 0) >= ONE_WAY_FIRST_GID;
+
 export const entitiesOfType = (level: LevelDefinition, type: string): LevelEntity[] =>
   level.entities.filter((entity) => entity.type === type);

@@ -14,8 +14,6 @@ export const LEGEND: Readonly<Record<string, LegendEntry>> = {
   P: { type: 'powerBlock', properties: { contents: 'growPotion' } },
   O: { type: 'powerBlock', properties: { contents: 'sparkOrb' } },
   B: { type: 'breakableBlock', properties: {} },
-  e: { type: 'enemy', properties: { enemyType: 'mossSlime', facing: 'left' } },
-  c: { type: 'enemy', properties: { enemyType: 'emberSlime', facing: 'left' } },
   m: { type: 'enemy', properties: { enemyType: 'mossgrub', facing: 'left' } },
   t: { type: 'enemy', properties: { enemyType: 'thornback', facing: 'left' } },
 };

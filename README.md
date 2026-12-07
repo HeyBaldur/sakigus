@@ -1,4 +1,4 @@
-# Climb the Ladder
+# Never surpass Elsor
 
 > An open source classic side-scrolling platformer set in a fictional office tower. Start as the intern in the basement, stomp your way past coworkers, beat the boss of every floor and ride the elevator all the way to the top.
 

@@ -1,6 +1,6 @@
 # Game Design Document
 
-Working title: **Climb the Ladder**. The title lives in `src/domain/gameInfo.ts` and in the first line of the README; a test keeps them equal.
+Working title: **Never surpass Elsor**. The title lives in `src/domain/gameInfo.ts` and in the first line of the README; a test keeps them equal.
 
 Status: Phase 0 draft for review. Values marked _(tuning)_ are starting points that Phase 1 playtests will adjust. Items marked _(open)_ are product decisions waiting for the owner.
 

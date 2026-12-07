@@ -44,22 +44,22 @@ The dependency rule is checked twice, so a mistake fails CI:
 
 ## React and Phaser
 
-Phaser owns the canvas and everything that runs at 60 fps: levels, physics, enemies, bosses, parallax, particles and the in-level HUD. React owns everything outside the loop: menus, building map, pause, settings, control remapping, game over, credits and language selection.
+Phaser owns the canvas and everything that runs every frame: the title, levels, physics, enemies, parallax and particles. React owns everything drawn over or around the canvas: the HUD, the pause button, overlays (pause, life lost, level clear, game over), the language selector and the optional framed page (`?site`).
 
 Rules:
 
 - React never touches Phaser objects. React code in `src/presentation/react` may not import `phaser` or any scene (lint rule). It only receives a `GameFactory` and talks through the bridge.
 - Phaser never imports React. Code in `src/presentation/phaser` may not import `react`, `react-dom` or `presentation/react` (lint rule).
-- No per-frame state goes through React. React only receives discrete events.
+- No per-frame state goes through React. The level publishes a `HudSnapshot` only when one of its values changes.
 
 ### The game bridge
 
 `src/presentation/bridge/GameBridge.ts` is the single communication module. It holds two typed event buses:
 
-| Bus      | Direction      | Events                                                                   |
-| -------- | -------------- | ------------------------------------------------------------------------ |
-| `toUi`   | Phaser → React | `sceneReady`, `pauseRequested`, `levelCompleted`, `lifeLost`, `gameOver` |
-| `toGame` | React → Phaser | `localeChanged`, `pauseGame`, `resumeGame`                               |
+| Bus      | Direction      | Events                                                                                                                   |
+| -------- | -------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `toUi`   | Phaser → React | `sceneReady`, `screenChanged`, `hudUpdated`, `pauseRequested`, `levelCompleted`, `continueReady`, `lifeLost`, `gameOver` |
+| `toGame` | React → Phaser | `localeChanged`, `pauseGame`, `resumeGame`                                                                               |
 
 Event names and payloads are TypeScript interfaces, so emitting an unknown event or a wrong payload does not compile. `TypedEventBus` returns an unsubscribe function from every `on`, and scenes unsubscribe on shutdown.
 
@@ -71,11 +71,13 @@ Scenes receive their dependencies (bridge, translator factory, initial locale) t
 
 ## Data-driven entities
 
-Enemies, items, bosses and level objects are described in level data by `type` plus parameters. Each type maps to one module registered in a registry keyed by type, so adding an enemy means adding a module and a registry entry, never editing a `switch` in existing code. Enemy behavior is a state machine in `domain` with tests; Phaser game objects only render it and feed it physics results. This arrives in Phase 1.
+Enemies, items and level objects are described in level data by `type` plus parameters. Enemy behaviour is a strategy: `PatrolBehavior` and `ChargeBehavior` implement the `EnemyBehavior` interface in `domain/enemies` and are pure state machines with tests. `EnemyBehaviorRegistry` maps a behaviour name to a factory, so adding an enemy means adding a behaviour module, a registry entry and an archetype in `EnemyActor.ts`, never editing a `switch`. `EnemyActor` only renders the behaviour and feeds it physics results.
 
 ## Input
 
-Gameplay reads **actions** (`moveLeft`, `moveRight`, `jump`, `run`, `attack`, `down`, `up`, `pause`), never keys. An `InputSource` port in `application` exposes the state of each action for the current frame; infrastructure adapters implement it for keyboard and gamepad, and a touch adapter can be added later without touching gameplay. Bindings are data stored in settings, so remapping is a settings change. This arrives in Phase 1.
+Gameplay reads **actions** (`moveLeft`, `moveRight`, `jump`, `run`, `attack`, `down`, `up`, `pause`), never keys. The `InputSource` port in `application` returns an `ActionSnapshot` (held, pressed, released) per poll. `KeyboardInputSource` and `GamepadInputSource` implement it, `CompositeInputSource` merges them, and `ScriptedInputSource` drives the end-to-end level run. Bindings are data in `domain/input/InputBindings.ts`.
+
+The level polls input once per render frame and steps the simulation from Arcade's `WORLD_STEP`. `inputEdges.ts` keeps a press that happens between two physics steps until a step consumes it, so a quick tap is never lost.
 
 ## Internationalization
 
@@ -97,21 +99,69 @@ There is no `localStorage`, network call or authentication for progress. A futur
 
 ## Rendering and display
 
-- Logical resolution 1280 × 720 with `Scale.FIT` and centered letterboxing ([ADR 0005](adr/0005-logical-resolution.md)).
-- 64 px tiles; the view shows 20 × 11.25 tiles.
-- WebGL renderer with Phaser 4 lighting and filters for depth and atmosphere, as defined in the [art bible](ART_BIBLE.md).
+- Logical height 720 px with Phaser `Scale.EXPAND`: the canvas fills the whole window without stretching. Wider windows show more of the level to the sides; on windows narrower than 16:9 the camera zooms so the 720 px tall view still fills the height ([ADR 0005](adr/0005-logical-resolution.md) records the base resolution).
+- Anything pinned to the screen (backdrop layers, vignette) is placed with `viewFrame` and kept in place on resize with `onViewResize` (`scenes/forest/ForestBackdrop.ts`).
+- 64 px tiles; the view is 11.25 tiles tall.
+- Physics runs once per render frame (`fixedStep: false`) so motion stays smooth on high refresh screens.
+
+## The level scene
+
+`LevelScene` is the conductor of a level. It owns the run state (`RunState`, an immutable value updated by pure functions in `domain/run`) and decides what happens on each contact, and it delegates every other job to a focused collaborator:
+
+| Module          | Responsibility                                                                  |
+| --------------- | ------------------------------------------------------------------------------- |
+| `Hero`          | The wizard: drives `PlayerMotor` from the domain, animations, death and joy hop |
+| `EnemyActor`    | One enemy: sprite, glow and clips around a domain `EnemyBehavior`               |
+| `buildTerrain`  | Builds the tile layer and makes log tiles one-way                               |
+| `levelDecor`    | Bushes, plants, vines, fronds and pit shading; also the shared `DEPTH` order    |
+| `TouchTriggers` | Areas that fire once when the hero touches them (gems, relic, checkpoint, gate) |
+| `HomingPickups` | Power-ups that rise from a block and fly to the hero                            |
+| `SparkBolts`    | The hero's bolts: firing, hops along the ground, hits and expiry                |
+| `LevelEffects`  | Every particle and juice effect (dust, sparkles, rubble, mist, floating scores) |
+| `levelGrid`     | Tile and progress keys, cell centre and floor positions                         |
+| `inputEdges`    | Keeps press edges between render frames and physics steps                       |
+
+Collaborators get what they need through their constructor (the scene, `LevelEffects`) and report back through callbacks, so none of them knows about the run state, audio or the bridge.
+
+## Design patterns
+
+| Pattern                      | Where                                                                                               |
+| ---------------------------- | --------------------------------------------------------------------------------------------------- |
+| Ports and adapters           | Ports in `application/ports`, adapters in `infrastructure`                                          |
+| Composition root             | `src/main.tsx` wires the adapters; `createGame` builds the Phaser game and scenes                   |
+| Dependency injection         | Scenes receive `SceneServices` in their constructor; level collaborators receive their dependencies |
+| Strategy                     | `EnemyBehavior` implementations                                                                     |
+| Registry and factory         | `EnemyBehaviorRegistry`, `ENEMY_ARCHETYPES`                                                         |
+| Observer                     | `TypedEventBus` behind the `GameBridge`                                                             |
+| Composite                    | `CompositeInputSource`                                                                              |
+| Facade                       | `LevelEffects` hides particle and tween details behind intent-named methods                         |
+| Repository                   | `LevelRepository`, `SaveGameRepository`                                                             |
+| Immutable state and reducers | `RunState`, `PlayerMotor`: pure functions return a new state, so rules are tested without Phaser    |
+
+## SOLID in practice
+
+- **Single responsibility:** each module above has one job; the scene coordinates, collaborators act.
+- **Open/closed:** new enemies, sound cues, locales and levels are added as data or new modules, without editing existing branches.
+- **Liskov substitution:** any `InputSource`, `AudioPlayer` or repository can replace another; tests use fakes from `tests/support/fakeServices.ts`.
+- **Interface segregation:** ports are small (`InputSource` has `poll` and `dispose`), and React only sees `GameFactory` and `GameBridge`.
+- **Dependency inversion:** domain and application depend on nothing outward; presentation depends on ports, never on concrete adapters, except in the composition roots.
 
 ## Assets pipeline
 
-`npm run assets` runs `tools/assets/generate.ts` with Node's built-in TypeScript support. It reads source data in `content/art/` and writes generated files:
+There are two pipelines, both run with Node's built-in TypeScript support.
 
-| Output                                     | Purpose                                                        |
-| ------------------------------------------ | -------------------------------------------------------------- |
-| `src/presentation/react/styles/tokens.css` | CSS custom properties for every palette, used by React screens |
-| `public/assets/generated/palettes/*.svg`   | Palette swatches for review                                    |
-| `public/favicon.svg`                       | App icon                                                       |
+`npm run assets` runs `tools/assets/generate.ts`. It is deterministic (seeded random) and fast, and runs automatically before `npm run dev` and `npm run build`. It reads `content/art/palettes.json` and writes:
 
-Generated files are committed so the game builds without running the pipeline. Generation is deterministic (seeded random), and a test fails if the committed files differ from what the generators produce. Characters, props and backgrounds join this pipeline from Phase 1.
+| Output                                     | Purpose                                                                      |
+| ------------------------------------------ | ---------------------------------------------------------------------------- |
+| `public/assets/generated/forest/*.svg`     | All scenery: backdrop layers, terrain, bushes, plants, blocks, gate, pickups |
+| `public/assets/generated/palettes/*.svg`   | Palette swatches for review                                                  |
+| `src/presentation/react/styles/tokens.css` | CSS custom properties for every palette                                      |
+| `public/favicon.svg`                       | App icon                                                                     |
+
+`public/assets/generated/` is not committed because it is rebuilt from code. `tests/tooling/artBounds.test.ts` renders the generators and fails if a sprite is clipped.
+
+`npm run assets:vendor` runs `tools/vendor/importPacks.ts` (needs `ffmpeg`). It slices the hero and creature videos into sprite sheets and builds the looping music track from the source packs in the local `Assets/` folder, writing `public/assets/vendor/`. Neither `Assets/` nor `public/assets/vendor/` is committed: the source packs are large and their licences are tracked in `ASSETS_LICENSE.md`, so a fresh clone needs the packs to run this step.
 
 ## Testing strategy
 
@@ -157,9 +207,9 @@ src/
   presentation/
     art/            palette access for rendering
     bridge/         typed React <-> Phaser events
-    phaser/         game factory and scenes
+    phaser/         game factory, scenes and level collaborators
     react/          app shell, components, i18n context, styles
   main.tsx          composition root
 tests/              architecture, tooling and content tests
-tools/              asset pipeline and custom lint rules
+tools/              asset generators, vendor import, level builder and custom lint rules
 ```

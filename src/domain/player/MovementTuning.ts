@@ -13,6 +13,8 @@ export interface MovementTuning {
   readonly jumpCutGravity: number;
   readonly fallGravity: number;
   readonly maxFallSpeed: number;
+  readonly fastFallGravity: number;
+  readonly fastFallMaxSpeed: number;
   readonly coyoteTime: number;
   readonly jumpBufferTime: number;
   readonly stompBounceVelocity: number;

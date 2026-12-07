@@ -14,7 +14,7 @@ export class PatrolBehavior implements EnemyBehavior {
 
   constructor(parameters: EnemyParameters) {
     this.facing = facingParameter(parameters);
-    this.speed = numberParameter(parameters, 'speed', 90);
+    this.speed = numberParameter(parameters, 'speed', 135);
     this.turnsAtLedges = parameters['turnsAtLedges'] !== false;
   }
 

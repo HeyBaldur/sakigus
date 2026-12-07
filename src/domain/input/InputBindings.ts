@@ -12,7 +12,7 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   jump: ['ArrowUp'],
   run: ['ShiftLeft', 'ShiftRight'],
   attack: ['KeyZ'],
-  pause: ['Escape', 'KeyP'],
+  pause: ['Space', 'Escape', 'KeyP'],
 };
 
 export const DEFAULT_GAMEPAD_BINDINGS: GamepadButtonBindings = {

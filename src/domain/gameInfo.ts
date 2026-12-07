@@ -1,1 +1,1 @@
-export const GAME_TITLE = 'Climb the Ladder';
+export const GAME_TITLE = 'Never surpass Elsor';

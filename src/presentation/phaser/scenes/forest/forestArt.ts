@@ -40,16 +40,13 @@ export interface CreatureSheets {
 
 export interface VendorManifest {
   readonly hero: HeroSheets;
-  readonly mossSlime: Readonly<Record<'move', SheetLayout>>;
-  readonly emberSlime: Readonly<Record<'move', SheetLayout>>;
   readonly mossgrub?: CreatureSheets;
   readonly thornback?: CreatureSheets;
 }
 
 export const HERO_FRAME_KEY = 'hero-frame';
 export const HERO_FRAME = { width: 83, height: 112 } as const;
-export const ENEMY_SPRITES = ['mossSlime', 'emberSlime'] as const;
-export type EnemySpriteKey = (typeof ENEMY_SPRITES)[number] | CreatureSpriteKey;
+export type EnemySpriteKey = CreatureSpriteKey;
 
 export const heroSheetKey = (animation: HeroAnimation): string => `hero-${animation}`;
 export const enemySheetKey = (enemy: string, clip = 'move'): string => `${enemy}-${clip}`;
@@ -79,7 +76,7 @@ export const FOREST_SPRITES: Readonly<Record<string, ImageSize>> = {
   potion: { width: 48, height: 60 },
   totem: { width: 64, height: 128 },
   totemActive: { width: 64, height: 128 },
-  portal: { width: 184, height: 232 },
+  gate: { width: 288, height: 352 },
   portalCore: { width: 100, height: 140 },
   relic: { width: 48, height: 52 },
   heart: { width: 48, height: 44 },

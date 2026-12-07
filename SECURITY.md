@@ -14,7 +14,7 @@ You can expect a first answer within 7 days. Once a fix is released, the report 
 
 ## Scope
 
-Climb the Ladder is a static browser game. It has no backend, no accounts, no network calls and no telemetry, and it needs no API keys. Reports about the following are especially welcome:
+Never surpass Elsor is a static browser game. It has no backend, no accounts, no network calls and no telemetry, and it needs no API keys. Reports about the following are especially welcome:
 
 - Secrets or credentials committed to the repository or its history.
 - Supply chain issues in dependencies or the CI pipeline.
