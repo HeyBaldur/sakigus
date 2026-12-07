@@ -13,5 +13,4 @@ Thumbs.db
 !.vscode/extensions.json
 .idea/
 /Assets/
-/public/assets/vendor/
 /public/assets/generated/

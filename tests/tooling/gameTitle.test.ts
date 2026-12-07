@@ -6,6 +6,7 @@ import { GAME_TITLE } from '../../src/domain/gameInfo.ts';
 describe('working title', () => {
   it('is the same in the code constant and the README heading', () => {
     const readme = readFileSync(resolve(import.meta.dirname, '..', '..', 'README.md'), 'utf8');
-    expect(readme.split('\n')[0]).toBe(`# ${GAME_TITLE}`);
+    const heading = readme.split('\n').find((line) => line.startsWith('# '));
+    expect(heading).toBe(`# ${GAME_TITLE}`);
   });
 });

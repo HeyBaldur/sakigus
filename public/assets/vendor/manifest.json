@@ -1,0 +1,109 @@
+{
+  "hero": {
+    "anchorX": 0.44,
+    "anchorY": 0.9111111111111111,
+    "hipY": 0.7335907335907336,
+    "animations": {
+      "idle": {
+        "frameWidth": 360,
+        "frameHeight": 259,
+        "frameCount": 32,
+        "columns": 5,
+        "frameRate": 24,
+        "loop": true
+      },
+      "run": {
+        "frameWidth": 360,
+        "frameHeight": 259,
+        "frameCount": 26,
+        "columns": 5,
+        "frameRate": 24,
+        "loop": true
+      },
+      "runLegs": {
+        "frameWidth": 360,
+        "frameHeight": 259,
+        "frameCount": 26,
+        "columns": 5,
+        "frameRate": 24,
+        "loop": true
+      },
+      "jump": {
+        "frameWidth": 360,
+        "frameHeight": 259,
+        "frameCount": 16,
+        "columns": 5,
+        "frameRate": 24,
+        "loop": false
+      },
+      "attack": {
+        "frameWidth": 360,
+        "frameHeight": 259,
+        "frameCount": 23,
+        "columns": 5,
+        "frameRate": 48,
+        "loop": false
+      }
+    }
+  },
+  "mossgrub": {
+    "anchorX": 0.506578947368421,
+    "anchorY": 0.8879310344827587,
+    "animations": {
+      "move": {
+        "frameWidth": 137,
+        "frameHeight": 104,
+        "frameCount": 48,
+        "columns": 14,
+        "frameRate": 34,
+        "loop": true
+      },
+      "defeat": {
+        "frameWidth": 137,
+        "frameHeight": 104,
+        "frameCount": 25,
+        "columns": 14,
+        "frameRate": 30,
+        "loop": false
+      }
+    }
+  },
+  "thornback": {
+    "anchorX": 0.5,
+    "anchorY": 0.9433962264150944,
+    "animations": {
+      "move": {
+        "frameWidth": 116,
+        "frameHeight": 90,
+        "frameCount": 48,
+        "columns": 17,
+        "frameRate": 34,
+        "loop": true
+      },
+      "curl": {
+        "frameWidth": 116,
+        "frameHeight": 90,
+        "frameCount": 25,
+        "columns": 17,
+        "frameRate": 40,
+        "loop": false
+      },
+      "roll": {
+        "frameWidth": 116,
+        "frameHeight": 90,
+        "frameCount": 25,
+        "columns": 17,
+        "frameRate": 36,
+        "loop": true
+      },
+      "uncurl": {
+        "frameWidth": 116,
+        "frameHeight": 90,
+        "frameCount": 22,
+        "columns": 17,
+        "frameRate": 30,
+        "loop": false
+      }
+    }
+  }
+}
