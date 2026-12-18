@@ -28,11 +28,7 @@ export class KeyboardInputSource implements InputSource {
 
   poll(): ActionSnapshot {
     const held = new Set<GameAction>(
-      GAME_ACTIONS.filter((action) =>
-        this.bindings[action].some(
-          (code) => this.heldCodes.has(code) || this.pressedSinceLastPoll.has(code),
-        ),
-      ),
+      GAME_ACTIONS.filter((action) => this.bindings[action].some((code) => this.isDown(code))),
     );
     this.pressedSinceLastPoll.clear();
     return this.tracker.snapshot(held);
@@ -58,6 +54,10 @@ export class KeyboardInputSource implements InputSource {
   private readonly onBlur = (): void => {
     this.heldCodes.clear();
   };
+
+  private isDown(code: string): boolean {
+    return this.heldCodes.has(code) || this.pressedSinceLastPoll.has(code);
+  }
 
   private isBound(code: string): boolean {
     return GAME_ACTIONS.some((action) => this.bindings[action].includes(code));
