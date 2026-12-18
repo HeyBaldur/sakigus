@@ -150,6 +150,7 @@ tools/        art generators, vendor import, level builder, lint rules
 - [Level design guide](docs/LEVEL_DESIGN.md) and [level sheets](docs/levels/)
 - [Game design document](docs/GDD.md)
 - [Architecture decision records](docs/adr/)
+- [Community on Normals.me](https://normals.me/invite/Pd950IJJUbxeXoGClZ6ZAk7WcfHSyqZU)
 
 ## Contributing
 
