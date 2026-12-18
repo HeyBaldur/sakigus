@@ -31,6 +31,9 @@ const SPEECH_TIP = { x: 706, y: GROUND_TOP - 104 } as const;
 const anyPressed = (actions: ActionSnapshot): boolean =>
   Object.values(actions).some((action) => action.pressed);
 
+const startPressed = (actions: ActionSnapshot): boolean =>
+  actions.jump.pressed || actions.pause.pressed;
+
 export class TitleScene extends Phaser.Scene {
   private readonly dependencies: SceneServices;
   private backdrop!: ForestBackdrop;
@@ -84,7 +87,7 @@ export class TitleScene extends Phaser.Scene {
     this.backdrop.scrollTo(this.drift, time);
     const actions = this.inputSource.poll();
     if (anyPressed(actions)) this.dependencies.audio.unlock();
-    if (actions.jump.pressed || actions.pause.pressed) this.begin();
+    if (startPressed(actions)) this.begin();
   }
 
   private begin(): void {
