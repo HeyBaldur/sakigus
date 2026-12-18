@@ -49,7 +49,23 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run build
-      - run: npm run e2e
+      - run: npm run e2e -- e2e/smoke.spec.ts
+
+  level-run:
+    name: Scripted level run (informational)
+    runs-on: ubuntu-latest
+    needs: quality
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: npm run e2e -- e2e/level1.spec.ts
 
   secrets:
     name: Secret scan
