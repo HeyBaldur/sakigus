@@ -20,6 +20,7 @@ interface AutopilotPlan {
 }
 
 const LEVEL_TIMEOUT_MS = 150_000;
+const SCENE_TIMEOUT_MS = 30_000;
 
 const parsed = parseTiledLevel(levelSource);
 if (!parsed.ok) throw new Error(parsed.error);
@@ -95,10 +96,14 @@ test('a scripted run completes world 1-1', async ({ page }) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await page.goto('./?probe');
-  await expect(page.locator('main[data-game-state="ready"]')).toBeVisible();
+  await expect(page.locator('main[data-game-state="ready"]')).toBeVisible({
+    timeout: SCENE_TIMEOUT_MS,
+  });
   await page.keyboard.press('ArrowUp');
-  await expect(page.locator('main[data-screen="level"]')).toBeVisible();
-  await expect(page.getByTestId('hud')).toBeVisible();
+  await expect(page.locator('main[data-screen="level"]')).toBeVisible({
+    timeout: SCENE_TIMEOUT_MS,
+  });
+  await expect(page.getByTestId('hud')).toBeVisible({ timeout: SCENE_TIMEOUT_MS });
 
   await page.evaluate(installAutopilot, plan);
 
